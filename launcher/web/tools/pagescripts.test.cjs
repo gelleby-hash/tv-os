@@ -117,28 +117,41 @@ test('playready: Widevine and the rest reach the browser unchanged, called on na
   assert.equal(f.calls[0].self, f.navigator, 'a detached call still reaches the browser on navigator');
 });
 
-// PageScripts.HideElements, run against a fake document: Prime Video's cookie notice cannot be reached with the
-// remote's arrows (measured 2026-11-07), so its entry hides it with a selector.
-const hideElements = (selector) => {
-  const m = source.match(/HideElementsScript = """\r?\n([\s\S]*?)\r?\n\s*""";/);
-  assert.ok(m, 'HideElementsScript raw string found in PageScripts.cs');
-  return m[1].replace('__SELECTOR__', JSON.stringify(selector));
+// PageScripts.HideElements and PageScripts.FocusRing share one script, run here against a fake document: Prime
+// Video's cookie notice cannot be reached with the remote's arrows (measured 2026-11-07), so its entry hides it with a
+// selector; Netflix's menu links and profiles showed only a faint background when focused (2026-11-21), so its entry
+// rings them. The C# side puts the selector and the rule in as JSON strings.
+const HIDE = 'display: none !important;';
+const RING = 'outline: 3px solid #fff !important; outline-offset: 3px !important; box-shadow: 0 0 0 9px rgba(0, 0, 0, 0.75) !important;';
+const selectorStyle = (selector, rule) => {
+  const m = source.match(/SelectorStyleScript = """\r?\n([\s\S]*?)\r?\n\s*""";/);
+  assert.ok(m, 'SelectorStyleScript raw string found in PageScripts.cs');
+  assert.ok(source.includes(JSON.stringify(rule).slice(1, -1)), 'the rule is the one PageScripts.cs uses: ' + rule);
+  return m[1].replace('__SELECTOR__', JSON.stringify(selector)).replace('__RULE__', JSON.stringify(rule));
 };
 
-function runHideElements(selector, { withRoot = true, valid = () => true } = {}) {
+function runHideElements(selector, { withRoot = true, valid = () => true, rule = HIDE } = {}) {
   const f = fakeDocument(withRoot);
   const warnings = [];
   const CSS = { supports: (s) => valid(s) };
   const ctx = vm.createContext({ document: f.doc, MutationObserver: class { constructor(cb) { this.cb = cb; f.observers.push(this); } observe() {} disconnect() { this.disconnected = true; } }, CSS, console: { warn: (...a) => warnings.push(a) } });
-  vm.runInContext(hideElements(selector), ctx, { filename: 'HideElements' });
+  vm.runInContext(selectorStyle(selector, rule), ctx, { filename: 'SelectorStyle' });
   return { ...f, warnings };
 }
+
+test('focus ring: one style draws a white outline round what the selector matches', () => {
+  const sel = ':is(:focus-visible:not([data-uia="player"]), :focus-visible + label)';
+  const f = runHideElements(sel, { rule: RING });
+  assert.equal(f.doc.documentElement.children.length, 1);
+  assert.equal(f.doc.documentElement.children[0].textContent, sel + ' { ' + RING + ' }');
+  assert.deepEqual(f.warnings, []);
+});
 
 test('hide elements: one style hides the selector, whatever the page sets', () => {
   const sel = '[data-testid="critical-notification"]:has(a[href*="privacyprefs"])';
   const f = runHideElements(sel);
   assert.equal(f.doc.documentElement.children.length, 1);
-  assert.equal(f.doc.documentElement.children[0].textContent, sel + ' { display: none !important; }');
+  assert.equal(f.doc.documentElement.children[0].textContent, sel + ' { ' + HIDE + ' }');
   assert.deepEqual(f.warnings, []);
 });
 
@@ -165,7 +178,7 @@ test('hide elements: no root element yet, the style waits for it', () => {
 test('hide elements: a quote in the selector stays inside the string', () => {
   const sel = 'a[title="x"]"; globalThis.broken = true; "';
   const f = runHideElements(sel);
-  assert.equal(f.doc.documentElement.children[0].textContent, sel + ' { display: none !important; }');
+  assert.equal(f.doc.documentElement.children[0].textContent, sel + ' { ' + HIDE + ' }');
 });
 
 // PageScripts.PressButton, run against a fake page: Channel 4's player ignores Space, and its own Pause button

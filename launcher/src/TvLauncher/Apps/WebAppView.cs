@@ -39,6 +39,8 @@ public sealed class WebAppView : IAppView
     private CoreWebView2? _core;
     private string? _boostScriptId;
     private bool _dropped;
+    // Counts navigations started and pages loaded, so a failure that waits can tell nothing new happened.
+    private int _navigations;
 
     private WebAppView(AppEntry entry, Panel host, Action<string> log)
     {
@@ -125,6 +127,8 @@ public sealed class WebAppView : IAppView
         await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.HideScrollbars);
         if (_entry.HideElements is { } hide)
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.HideElements(hide));
+        if (_entry.FocusRing is { } ring)
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.FocusRing(ring));
         if (_entry.HidePlayReady)
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.HidePlayReady);
         if (_entry.ExitWhenEmpty is { } root)
@@ -191,6 +195,12 @@ public sealed class WebAppView : IAppView
     public void EndPhoneMic() => Core.PostWebMessageAsJson(PhoneMicEndMessage);
 
     public void GoBack() => Core.GoBack();
+
+    // The selector and the address go in as JSON strings, so neither can end the script.
+    public async Task<bool> ShowsAsync(string selector) =>
+        await Core.ExecuteScriptAsync($"(() => {{ try {{ return !!document.querySelector({JsonSerializer.Serialize(selector)}); }} catch (e) {{ return false; }} }})()") == "true";
+
+    public void OpenInPlace(string url) => _ = Core.ExecuteScriptAsync($"location.replace({JsonSerializer.Serialize(url)})");
 
     public Task OpenItemMenuAsync() => Core.ExecuteScriptAsync(PageScripts.ItemMenu);
 
@@ -376,6 +386,7 @@ public sealed class WebAppView : IAppView
     // and the hidden prompt kept the keyboard. Cancelled here, the page stays as it was and nothing opens.
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
+        _navigations++;
         if (IsWebAddress(e.Uri))
             return;
         e.Cancel = true;
@@ -393,6 +404,7 @@ public sealed class WebAppView : IAppView
     {
         if (e.IsSuccess)
         {
+            _navigations++;
             _log($"view {Id}: page loaded");
             if (LoadFailed)
             {
@@ -411,11 +423,40 @@ public sealed class WebAppView : IAppView
         _log($"view {Id}: page did not load ({e.WebErrorStatus}, HTTP {e.HttpStatusCode})");
         if (!ShowsLoadFailure(e.IsSuccess, e.WebErrorStatus, e.HttpStatusCode))
             return;
+        if (LoadFailureWait(e.WebErrorStatus) is { } wait && wait > TimeSpan.Zero)
+        {
+            _ = ShowLoadFailureLaterAsync(wait, _navigations);
+            return;
+        }
+        ShowLoadFailure();
+    }
+
+    // Shows the failure only if no page started or loaded during the wait (Netflix's own aborted load is followed by
+    // the next one within a second).
+    private async Task ShowLoadFailureLaterAsync(TimeSpan wait, int navigationsBefore)
+    {
+        await Task.Delay(wait);
+        if (_dropped || _navigations != navigationsBefore)
+            return;
+        _log($"view {Id}: still not loaded {wait.TotalSeconds:0} s later");
+        ShowLoadFailure();
+    }
+
+    private void ShowLoadFailure()
+    {
         LoadFailed = true;
         // The browser's error page is hidden: a WebView2 is a window of its own, which no WPF text can cover.
         _webView.Visibility = Visibility.Collapsed;
         _failure.Visibility = Visibility.Visible;
     }
+
+    /// <summary>
+    /// How long a failed load waits before the failure shows. An aborted connection waits 2 s: Netflix aborts its own
+    /// load when a profile is chosen and loads the next page 0.2 to 0.3 s later (the box's log, 2026-11-21), and the
+    /// failure screen flashed up in between. Other failures show at once.
+    /// </summary>
+    internal static TimeSpan LoadFailureWait(CoreWebView2WebErrorStatus status) =>
+        status == CoreWebView2WebErrorStatus.ConnectionAborted ? TimeSpan.FromSeconds(2) : TimeSpan.Zero;
 
     // Any page in this view can post; only the microphone script's "stopped", an emptied page and the arrows' request
     // for a mouse move mean anything here.

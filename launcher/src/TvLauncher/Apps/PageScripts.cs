@@ -159,24 +159,26 @@ internal static class PageScripts
         })();
         """;
 
-    // Runs in every page of an app with HideElements, before the page's own scripts, and adds one style that never
-    // shows what the selector matches, as a userscript would. Prime Video's cookie notice is pinned to the bottom of the
-    // screen over a long page, so the remote's arrows go from tile to tile and never reach it (measured 2026-11-07).
-    // A selector the browser does not take hides nothing; one that no longer
-    // matches (the site changed) hides nothing either, so the page is then as it was. Waits for the root element as
-    // HideScrollbars does. Never throws, whatever the page is.
-    private const string HideElementsScript = """
+    // Runs in every page of an app with HideElements or FocusRing, before the page's own scripts, and adds one style
+    // for what the selector matches, as a userscript would. HideElements never shows it: Prime Video's cookie notice is
+    // pinned to the bottom of the screen over a long page, so the remote's arrows go from tile to tile and never reach
+    // it (measured 2026-11-07). FocusRing draws a white outline round it: Netflix's menu links and its profiles showed
+    // only a faint background when focused, though Netflix defines a 3 px white outline it turns off (2026-11-21).
+    // A selector the browser does not take adds nothing; one that no longer matches (the site changed) changes
+    // nothing either, so the page is then as it was. The browser checks one selector, not a list: a list goes in
+    // one :is(). Waits for the root element as HideScrollbars does. Never throws, whatever the page is.
+    private const string SelectorStyleScript = """
         (() => {
           const sel = __SELECTOR__;
           try {
-            if (!CSS.supports('selector(' + sel + ')')) { console.warn('tv hide: not a selector the browser takes', sel); return; }
-          } catch (e) { console.warn('tv hide', e); return; }
+            if (!CSS.supports('selector(' + sel + ')')) { console.warn('tv style: not a selector the browser takes', sel); return; }
+          } catch (e) { console.warn('tv style', e); return; }
           const add = () => {
             try {
               const s = document.createElement('style');
-              s.textContent = sel + ' { display: none !important; }';
+              s.textContent = sel + ' { ' + __RULE__ + ' }';
               (document.head || document.documentElement).appendChild(s);
-            } catch (e) { console.warn('tv hide', e); }
+            } catch (e) { console.warn('tv style', e); }
           };
           try {
             if (document.documentElement) { add(); return; }
@@ -186,12 +188,24 @@ internal static class PageScripts
               add();
             });
             watch.observe(document, { childList: true });
-          } catch (e) { console.warn('tv hide', e); }
+          } catch (e) { console.warn('tv style', e); }
         })();
         """;
 
-    /// <summary>Never shows what the CSS selector matches. The selector goes in as a JSON string, so no selector can end the script.</summary>
-    public static string HideElements(string selector) => HideElementsScript.Replace("__SELECTOR__", JsonSerializer.Serialize(selector));
+    private const string HideRule = "display: none !important;";
+    // White with a dark band outside it, so it shows on a light page too: Netflix's language page is white, and the
+    // white outline alone was invisible there (2026-11-21).
+    private const string RingRule = "outline: 3px solid #fff !important; outline-offset: 3px !important; box-shadow: 0 0 0 9px rgba(0, 0, 0, 0.75) !important;";
+
+    // The selector and the rule go in as JSON strings, so no selector can end the script.
+    private static string SelectorStyle(string selector, string rule) =>
+        SelectorStyleScript.Replace("__SELECTOR__", JsonSerializer.Serialize(selector)).Replace("__RULE__", JsonSerializer.Serialize(rule));
+
+    /// <summary>Never shows what the CSS selector matches.</summary>
+    public static string HideElements(string selector) => SelectorStyle(selector, HideRule);
+
+    /// <summary>Draws a white outline round what the CSS selector matches (an app's focused items).</summary>
+    public static string FocusRing(string selector) => SelectorStyle(selector, RingRule);
 
     /// <summary>Tells the page the remote's 3-lines key was pressed; the arrows' script opens the item's hover card.</summary>
     public const string ItemMenu = "window.dispatchEvent(new Event('tv-menu'))";
@@ -212,11 +226,15 @@ internal static class PageScripts
           // where it would win the first press (measured 2026-10-30).
           const scrollArrow = (e) => e.hasAttribute('aria-controls') && e.getAttribute('role') !== 'tab'
             && !e.hasAttribute('aria-expanded') && !e.hasAttribute('aria-haspopup');
-          // A form field moved off the screen sideways and drawn by its label: Prime Video's season selector is a
-          // checkbox far to the left of the page (2026-11-15). It is measured, and scrolled into view, by its label.
+          // A form field drawn by its label: moved off the screen sideways (Prime Video's season selector is a checkbox
+          // far to the left of the page, 2026-11-15), or there but unseen, at opacity 0 or under 4 px (Netflix's
+          // language checkboxes, 13 px at opacity 0 beside their labels, 2026-11-21). It is measured, and scrolled into
+          // view, by its label.
+          const unseenField = (e) => e.tagName === 'INPUT' && (e.type === 'checkbox' || e.type === 'radio')
+            && (getComputedStyle(e).opacity === '0' || e.getBoundingClientRect().width < 4);
           const face = (e) => {
             const r = e.getBoundingClientRect();
-            if (e.labels && (r.right <= 0 || r.left >= innerWidth))
+            if (e.labels && (r.right <= 0 || r.left >= innerWidth || unseenField(e)))
               for (const l of e.labels) { const q = l.getBoundingClientRect(); if (q.width >= 4 && q.height >= 4) return l; }
             return e;
           };
@@ -227,7 +245,9 @@ internal static class PageScripts
             const s = getComputedStyle(e);
             // At opacity 0 a button is not there yet (a carousel arrow, a hover card's button), but a link still leads
             // somewhere: Prime Video lays each episode's play link over its picture at opacity 0 (2026-11-15).
-            if (s.visibility === 'hidden' || s.display === 'none' || (s.opacity === '0' && !(e.tagName === 'A' && e.hasAttribute('href')))) return false;
+            // A field drawn by its label shows through the label.
+            if (s.visibility === 'hidden' || s.display === 'none'
+              || (s.opacity === '0' && !(e.tagName === 'A' && e.hasAttribute('href')) && face(e) === e)) return false;
             // Inside something at opacity 0: Prime Video stacks its banner's slides in one place and hides all but
             // one that way (measured 2026-11-15), and the focus would go to buttons nobody can see.
             for (let p = e.parentElement; p; p = p.parentElement) if (getComputedStyle(p).opacity === '0') return false;
@@ -312,7 +332,10 @@ internal static class PageScripts
           // In a bar fixed to the screen (the top menu): always on screen, so it would always look near.
           const pinned = (e) => { for (let p = e; p; p = p.parentElement) { const s = getComputedStyle(p).position; if (s === 'fixed' || s === 'sticky') return true; } return false; };
           const onScreen = (r) => r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
-          const typing = (e) => e && (e.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName));
+          // Where Left and Right move a caret. A checkbox, radio or button input has none: Left and Right on Netflix's
+          // language checkboxes went nowhere (2026-11-21).
+          const typing = (e) => e && (e.isContentEditable || /^(TEXTAREA|SELECT)$/.test(e.tagName)
+            || (e.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset)$/.test(e.type)));
 
           // The best candidate: the closest one in sight, from the page before the top menu (unless already in it).
           // Along a row (along: 1 right, -1 left), a tile past a carousel's edge counts too, and one past the edge of a

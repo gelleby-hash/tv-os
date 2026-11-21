@@ -96,6 +96,17 @@ internal sealed class FakeAppView(string id, List<string> calls) : IAppView
 
     public void GoBack() => calls.Add($"{id}.goBack");
 
+    /// <summary>Whether its page shows what a selector matches (Netflix's profile screen).</summary>
+    public bool Shows { get; set; }
+
+    public Task<bool> ShowsAsync(string selector)
+    {
+        calls.Add($"{id}.shows {selector}");
+        return Task.FromResult(Shows);
+    }
+
+    public void OpenInPlace(string url) => calls.Add($"{id}.open {url}");
+
     public Task OpenItemMenuAsync()
     {
         calls.Add($"{id}.itemMenu");

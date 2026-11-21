@@ -39,7 +39,10 @@ public sealed record AppEntry(
     string? HideElements = null,
     string? NextButton = null,
     bool PlayerEscape = false,
-    string? FocusAfterPlayer = null);
+    string? FocusAfterPlayer = null,
+    string? FocusRing = null,
+    string? BackPage = null,
+    string? BackPageMark = null);
 
 /// <summary>An app the family picks on the home row, with one or more versions; the first is the default.</summary>
 public sealed record AppDefinition(string Id, string Name, string? Icon, IReadOnlyList<AppEntry> Versions)
@@ -250,8 +253,12 @@ public sealed class LauncherConfig
         if (a.BoostGain is { } gain && gain is not (>= MinBoostGain and <= MaxBoostGain))
             throw new InvalidDataException(Problem($"the BoostGain field must be a number from {MinBoostGain} to {MaxBoostGain}, or left out for no boost."));
         // The selector goes into a style rule as it is, so nothing in it may end the rule or the style.
-        if (a.HideElements is { } hide && hide.IndexOfAny(['{', '}', '<']) >= 0)
-            throw new InvalidDataException(Problem("the HideElements field must be a CSS selector only, without {, } or <."));
+        foreach (var (field, selector) in new[] { ("HideElements", a.HideElements), ("FocusRing", a.FocusRing), ("BackPageMark", a.BackPageMark) })
+            if (selector is not null && selector.IndexOfAny(['{', '}', '<']) >= 0)
+                throw new InvalidDataException(Problem($"the {field} field must be a CSS selector only, without {{, }} or <."));
+        if (!string.IsNullOrWhiteSpace(a.BackPage) && !(Uri.TryCreate(a.BackPage.Trim(), UriKind.Absolute, out var back)
+            && (back.Scheme == Uri.UriSchemeHttps || back.Scheme == Uri.UriSchemeHttp)))
+            throw new InvalidDataException(Problem($"the BackPage field must be a full web address, such as https://www.netflix.com/ProfilesGate, not '{a.BackPage}'."));
         return new AppEntry(
             app.Id!,
             app.Name ?? app.Id!,
@@ -273,7 +280,10 @@ public sealed class LauncherConfig
             string.IsNullOrWhiteSpace(a.HideElements) ? null : a.HideElements.Trim(),
             string.IsNullOrWhiteSpace(a.NextButton) ? null : a.NextButton.Trim(),
             a.PlayerEscape ?? false,
-            string.IsNullOrWhiteSpace(a.FocusAfterPlayer) ? null : a.FocusAfterPlayer.Trim());
+            string.IsNullOrWhiteSpace(a.FocusAfterPlayer) ? null : a.FocusAfterPlayer.Trim(),
+            string.IsNullOrWhiteSpace(a.FocusRing) ? null : a.FocusRing.Trim(),
+            string.IsNullOrWhiteSpace(a.BackPage) ? null : a.BackPage.Trim(),
+            string.IsNullOrWhiteSpace(a.BackPageMark) ? null : a.BackPageMark.Trim());
     }
 
     // Missing means no configured place: the viewer's choice or Windows location decides (LocationResolver).
@@ -391,6 +401,13 @@ public sealed class LauncherConfig
         // A CSS selector: the page button that takes the focus once the player layer closes, with ArrowNav (Prime Video:
         // its Resume button, where Back from the player left the focus on nothing, 2026-11-21).
         public string? FocusAfterPlayer { get; set; }
+        // A CSS selector: what it matches gets a white outline (PageScripts.FocusRing; Netflix's focused items, whose own
+        // highlight was a faint background, 2026-11-21).
+        public string? FocusRing { get; set; }
+        // A web address: Back with no history left opens it in place of the page, instead of going home (Netflix's
+        // "Who's watching?", 2026-11-21). Back while the page shows BackPageMark (a CSS selector) goes home at once.
+        public string? BackPage { get; set; }
+        public string? BackPageMark { get; set; }
         // The versions of this app, each read with the rules of an app's own fields (a Url and the rest).
         public List<RawApp?>? Versions { get; set; }
 

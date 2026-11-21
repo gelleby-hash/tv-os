@@ -756,6 +756,53 @@ public sealed class AppSwitcherTests
         Assert.Equal("disney", sw.CurrentAppId);
     }
 
+    // Owner, 2026-11-21: Back could not reach Netflix's "Who's watching?" to switch profiles. With BackPage, Back with no
+    // history left opens it (Netflix's /ProfilesGate), and Back while it shows leaves Netflix.
+    private const string NetflixProfiles = "https://www.netflix.com/ProfilesGate";
+    private const string NetflixProfilesMark = "[data-uia*=\"profile-gate\"]";
+
+    [Fact]
+    public async Task Back_OnNetflixsHome_WithNoHistory_OpensItsProfileScreen()
+    {
+        var sw = Switcher();
+        await sw.OpenAsync("netflix");
+        View("netflix").CanGoBack = false;
+        _calls.Clear();
+
+        await sw.BackAsync();
+
+        Assert.Equal(["netflix.shows " + NetflixProfilesMark, "netflix.open " + NetflixProfiles], _calls);
+        Assert.Equal("netflix", sw.CurrentAppId);
+    }
+
+    [Fact]
+    public async Task Back_OnNetflixsProfileScreen_LeavesNetflix_ThoughItHasHistory()
+    {
+        var sw = Switcher();
+        await sw.OpenAsync("netflix");
+        View("netflix").CanGoBack = true;
+        View("netflix").Shows = true;
+        _calls.Clear();
+
+        await sw.BackAsync();
+
+        Assert.Equal(["netflix.shows " + NetflixProfilesMark, "netflix.hide", "showHome"], _calls);
+        Assert.Null(sw.CurrentAppId);
+    }
+
+    [Fact]
+    public async Task Back_InNetflix_WithHistory_GoesBack()
+    {
+        var sw = Switcher();
+        await sw.OpenAsync("netflix");
+        View("netflix").CanGoBack = true;
+        _calls.Clear();
+
+        await sw.BackAsync();
+
+        Assert.Equal(["netflix.shows " + NetflixProfilesMark, "netflix.goBack"], _calls);
+    }
+
     [Fact]
     public async Task Back_History_AtStart_GoesHome()
     {

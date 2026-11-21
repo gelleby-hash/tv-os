@@ -42,6 +42,12 @@ public interface IAppView
 
     void GoBack();
 
+    /// <summary>Whether the page shows something the CSS selector matches (Netflix's "Who's watching?").</summary>
+    Task<bool> ShowsAsync(string selector);
+
+    /// <summary>Opens the address in place of the page, adding nothing to its history.</summary>
+    void OpenInPlace(string url);
+
     /// <summary>
     /// Opens the page's menu for the item in focus (the remote's 3-lines key): the hover card a mouse resting on it
     /// would open. Only pages with the arrows' script (<c>ArrowNav</c>) act on it.

@@ -60,6 +60,9 @@
       "BrowserArgs": "--autoplay-policy=no-user-gesture-required",
       "ArrowNav": true,
       "BoostGain": 4,
+      "FocusRing": ":is(:focus-visible:not([data-uia=\"player\"]):not([data-uia=\"controls-standard\"]):not(video), :focus-visible + label)",
+      "BackPage": "https://www.netflix.com/ProfilesGate",
+      "BackPageMark": "[data-uia*=\"profile-gate\"]",
       "Icon": "icons/netflix.svg"
     },
     {

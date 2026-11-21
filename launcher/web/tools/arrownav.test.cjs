@@ -1308,6 +1308,62 @@ test('rows: the leftmost card wholly on screen, not one the row has slid half ou
   assert.equal(focused(p), 'Stranger Things');
 });
 
+// Netflix's "Which languages do you like to watch series and films in?" (/profiles/languagesetup, shown once for a
+// profile without them; measured 2026-11-21 at 1280 x 720): each language is a checkbox at opacity 0, 13 px square,
+// drawn by the label beside it, with Next below. The arrows reached only Next and the page's links.
+function languagePage() {
+  const body = new El('body');
+  const doc = { body, documentElement: new El('html'), activeElement: body, fullscreenElement: null, querySelectorAll: (s) => body.querySelectorAll(s),
+    elementFromPoint: () => body };
+  doc.documentElement.add(body);
+  const langs = ['English', 'Čeština', 'Dansk', 'Deutsch'].map((n, i) => {
+    const y = 205 + i * 45;
+    const input = new El('input', { type: 'checkbox', 'aria-label': n }, [629, y, 13, 13], { opacity: '0' });
+    input.type = 'checkbox';
+    const label = new El('label', { for: 'lang' + i }, [650, y - 4, 120, 22]);
+    input.labels = [label];
+    return { input, label, row: new El('div', {}, [629, y - 4, 200, 22]).add(input, label) };
+  });
+  const next = new El('button', { 'aria-label': 'Next' }, [940, 648, 184, 48]);
+  body.add(...langs.map(l => l.row), next);
+  return run(doc, '/profiles/languagesetup', { langs, next });
+}
+
+test('arrows: checkboxes drawn by their labels at opacity 0 are reached by the labels, and OK ticks them', () => {
+  const p = languagePage();
+  p.next.focus();
+  press(p, 'ArrowUp');
+  assert.equal(focused(p), 'Deutsch', 'the language nearest above Next');
+  press(p, 'ArrowUp');
+  assert.equal(focused(p), 'Dansk');
+  const ev = press(p, 'Enter');
+  assert.ok(ev.prevented && ev.stopped);
+  assert.equal(p.langs[2].input.clicks, 1, 'ticked');
+});
+
+test('arrows: Left and Right move off a checkbox, which has no caret, to the language beside it', () => {
+  const p = languagePage();
+  const suomi = new El('input', { type: 'checkbox', 'aria-label': 'Suomi' }, [904, 205, 13, 13], { opacity: '0' });
+  suomi.type = 'checkbox';
+  suomi.labels = [new El('label', {}, [925, 201, 120, 22])];
+  p.document.body.add(new El('div', {}, [904, 201, 200, 22]).add(suomi, suomi.labels[0]));
+  p.langs[0].input.focus();
+  const ev = press(p, 'ArrowRight');
+  assert.ok(ev.prevented && ev.stopped);
+  assert.equal(focused(p), 'Suomi');
+  press(p, 'ArrowLeft');
+  assert.equal(focused(p), 'English');
+});
+
+test('arrows: a button at opacity 0 is still never a target, though a checkbox with a label is', () => {
+  const p = languagePage();
+  const hidden = new El('button', { 'aria-label': 'Hidden' }, [940, 560, 184, 48], { opacity: '0' });
+  p.document.body.add(hidden);
+  p.next.focus();
+  press(p, 'ArrowUp');
+  assert.notEqual(focused(p), 'Hidden');
+});
+
 test('netflix: a page whose address only has "watch" in it is not the player', () => {
   const p = netflixPage({ pathname: '/browse/my-list/watchlist' });
   p.cards[0].focus();

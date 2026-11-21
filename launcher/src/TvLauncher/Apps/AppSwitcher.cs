@@ -113,7 +113,9 @@ public sealed class AppSwitcher(
     /// <summary>
     /// The remote's Back key, pressed while an app is in front. A <see cref="BackMode.History"/> app goes back
     /// through its history, and home once it has none. A <see cref="BackMode.Page"/> app gets Escape and handles
-    /// Back itself, however far back it is: only Home, or the page asking to close, leaves it. Nothing on the home screen.
+    /// Back itself, however far back it is: only Home, or the page asking to close, leaves it. An app with a
+    /// <c>BackPage</c> (Netflix's "Who's watching?", owner 2026-11-21) opens it once no history is left, and leaves
+    /// while it shows (<c>BackPageMark</c>). Nothing on the home screen.
     /// </summary>
     public async Task BackAsync()
     {
@@ -123,12 +125,17 @@ public sealed class AppSwitcher(
             if (CurrentAppId is not { } id)
                 return;
             var view = _views[id];
-            if (_entries[id].Back == BackMode.Page)
+            var entry = _entries[id];
+            if (entry.Back == BackMode.Page)
                 await PressEscapeAsync(view);
-            else if (_entries[id].PlayerEscape && await InPlayerAsync(view))
+            else if (entry.PlayerEscape && await InPlayerAsync(view))
                 await PressEscapeAsync(view);
+            else if (entry.BackPageMark is { } mark && await ShowsAsync(view, mark))
+                await LeaveAndShowHomeAsync();
             else if (view.CanGoBack)
                 view.GoBack();
+            else if (entry.BackPage is { } page)
+                view.OpenInPlace(page);
             else
                 await LeaveAndShowHomeAsync();
         }
@@ -165,6 +172,20 @@ public sealed class AppSwitcher(
     }
 
     // Whether a player layer is open, capped like a key press: a hung page answers no, and Back goes on as before.
+    // A page that does not answer in time does not show it: Back then goes on as without a BackPageMark.
+    private async Task<bool> ShowsAsync(IAppView view, string selector)
+    {
+        try
+        {
+            return await view.ShowsAsync(selector).WaitAsync(_pauseTimeout, _time);
+        }
+        catch (TimeoutException)
+        {
+            log?.Invoke($"back {view.Id}: the page check timed out");
+            return false;
+        }
+    }
+
     private async Task<bool> InPlayerAsync(IAppView view)
     {
         try

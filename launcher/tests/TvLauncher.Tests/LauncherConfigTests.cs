@@ -879,6 +879,61 @@ public sealed class LauncherConfigTests : IDisposable
         }
     }
 
+    [Fact]
+    public void FocusRingBackPageAndMark_MissingOrBlankAreNull_AndAreReadTrimmed()
+    {
+        var plain = LauncherConfig.Load(Write(OneApp(GoodFields))).Apps.Single().Default;
+        Assert.Null(plain.FocusRing);
+        Assert.Null(plain.BackPage);
+        Assert.Null(plain.BackPageMark);
+        var set = LauncherConfig.Load(Write(OneApp(GoodFields
+            + ", \"FocusRing\": \" :focus-visible \", \"BackPage\": \" https://example.com/profiles \", \"BackPageMark\": \" [data-x] \""))).Apps.Single().Default;
+        Assert.Equal(":focus-visible", set.FocusRing);
+        Assert.Equal("https://example.com/profiles", set.BackPage);
+        Assert.Equal("[data-x]", set.BackPageMark);
+    }
+
+    [Theory]
+    [InlineData("FocusRing", "a { outline: 0 }")]
+    [InlineData("BackPageMark", "</style><script>")]
+    public void FocusRingOrBackPageMark_ThatCouldEndTheRule_ThrowsNamingTheField(string field, string selector)
+    {
+        var path = Write(OneApp(GoodFields + ", \"" + field + "\": " + JsonSerializer.Serialize(selector)));
+
+        var ex = Assert.Throws<InvalidDataException>(() => LauncherConfig.Load(path));
+        Assert.Contains(field, ex.Message);
+    }
+
+    [Theory]
+    [InlineData("www.netflix.com/ProfilesGate")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("web+primevideo://detail")]
+    public void BackPage_NotAWebAddress_ThrowsNamingTheField(string url)
+    {
+        var path = Write(OneApp(GoodFields + ", \"BackPage\": " + JsonSerializer.Serialize(url)));
+
+        var ex = Assert.Throws<InvalidDataException>(() => LauncherConfig.Load(path));
+        Assert.Contains("BackPage", ex.Message);
+    }
+
+    [Fact]
+    public void Load_ShippedDefault_NetflixBacksToWhosWatching_AndRingsTheFocus_NoOtherAppDoes()
+    {
+        // Owner, 2026-11-21: Back could not reach "Who's watching?", and Netflix's menu links and profiles showed only a
+        // faint background when focused, though Netflix defines a 3 px white outline it turns off (measured).
+        var apps = LauncherConfig.Load(RepoConfigPath).Apps;
+        var netflix = apps.Single(a => a.Id == "netflix").Default;
+        Assert.Equal("https://www.netflix.com/ProfilesGate", netflix.BackPage);
+        Assert.Equal("[data-uia*=\"profile-gate\"]", netflix.BackPageMark);
+        Assert.Contains(":focus-visible", netflix.FocusRing);
+        Assert.Contains("[data-uia=\"player\"]", netflix.FocusRing);
+        foreach (var other in apps.Where(a => a.Id != "netflix").SelectMany(a => a.Versions))
+        {
+            Assert.Null(other.FocusRing);
+            Assert.Null(other.BackPage);
+        }
+    }
+
     [Theory]
     [InlineData("div { color: red }")]
     [InlineData("div}")]

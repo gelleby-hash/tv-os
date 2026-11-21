@@ -148,6 +148,17 @@ public sealed class WebAppViewTests
         Assert.False(WebAppView.ShowsLoadFailure(false, CoreWebView2WebErrorStatus.Unknown, 503));
     }
 
+    // Netflix aborts its own page load when a profile is chosen and loads the next one 0.2 to 0.3 s later (the box's
+    // log, 2026-11-21), and the failure screen flashed up in between. An aborted connection waits 2 s, and shows only
+    // when no other page started or loaded meanwhile; other failures show at once.
+    [Fact]
+    public void LoadFailure_ConnectionAborted_Waits2s_OthersShowAtOnce()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(2), WebAppView.LoadFailureWait(CoreWebView2WebErrorStatus.ConnectionAborted));
+        Assert.Equal(TimeSpan.Zero, WebAppView.LoadFailureWait(CoreWebView2WebErrorStatus.HostNameNotResolved));
+        Assert.Equal(TimeSpan.Zero, WebAppView.LoadFailureWait(CoreWebView2WebErrorStatus.Disconnected));
+    }
+
     [Fact]
     public void LoadFailure_Cancelled_DoesNotShow()
     {
