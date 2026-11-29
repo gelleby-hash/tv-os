@@ -811,6 +811,91 @@ public sealed class LauncherConfigTests : IDisposable
         Assert.Contains("1024 to 65535", ex.Message);
     }
 
+    private static string WithVerbose(string verbose) =>
+        ConfigJson().Replace("\"HomeKeyVk\": 172,", $"\"HomeKeyVk\": 172, \"Verbose\": {verbose},");
+
+    private static bool[] VerboseParts(VerboseSettings v) =>
+        new[] { v.Keys, v.Pointer, v.Messages, v.Pages, v.Video, v.Display, v.Front, v.Screen, v.Chromium, v.Trace, v.TraceOnQuietKey, v.Mark };
+
+    [Fact]
+    public void Verbose_missing_is_off()
+    {
+        var cfg = LauncherConfig.Load(Write(ConfigJson()));
+
+        Assert.False(cfg.Verbose.On);
+        Assert.All(VerboseParts(cfg.Verbose), Assert.False);
+        Assert.Equal(VerboseSettings.Off, cfg.Verbose);
+    }
+
+    [Fact]
+    public void Verbose_on_turns_every_part_on()
+    {
+        var v = LauncherConfig.Load(Write(WithVerbose("{ \"On\": true }"))).Verbose;
+
+        Assert.True(v.On);
+        Assert.All(VerboseParts(v), Assert.True);
+    }
+
+    [Fact]
+    public void Verbose_part_false_turns_only_that_part_off()
+    {
+        var v = LauncherConfig.Load(Write(WithVerbose("{ \"On\": true, \"Video\": false }"))).Verbose;
+
+        Assert.False(v.Video);
+        Assert.Equal(11, VerboseParts(v).Count(p => p));
+    }
+
+    [Fact]
+    public void Verbose_off_keeps_parts_off_even_if_set_true()
+    {
+        var v = LauncherConfig.Load(Write(WithVerbose("{ \"On\": false, \"Keys\": true, \"Trace\": true, \"Mark\": true, \"Chromium\": true }"))).Verbose;
+
+        Assert.False(v.On);
+        Assert.All(VerboseParts(v), Assert.False);
+    }
+
+    [Fact]
+    public void Verbose_defaults()
+    {
+        var v = LauncherConfig.Load(Write(WithVerbose("{ \"On\": true }"))).Verbose;
+
+        Assert.Equal(7, v.KeepDays);
+        Assert.Equal(2000, v.MaxMegabytes);
+        Assert.Equal(0, v.ChromiumLevel);
+        Assert.Equal(60, v.QuietSeconds);
+    }
+
+    [Fact]
+    public void Verbose_reads_numbers()
+    {
+        var v = LauncherConfig.Load(Write(WithVerbose("{ \"On\": true, \"ChromiumLevel\": 2, \"KeepDays\": 3, \"MaxMegabytes\": 500, \"QuietSeconds\": 30 }"))).Verbose;
+
+        Assert.Equal(2, v.ChromiumLevel);
+        Assert.Equal(3, v.KeepDays);
+        Assert.Equal(500, v.MaxMegabytes);
+        Assert.Equal(30, v.QuietSeconds);
+    }
+
+    [Theory]
+    [InlineData("ChromiumLevel", "3")]
+    [InlineData("ChromiumLevel", "-1")]
+    [InlineData("KeepDays", "0")]
+    [InlineData("KeepDays", "91")]
+    [InlineData("MaxMegabytes", "49")]
+    [InlineData("MaxMegabytes", "100001")]
+    [InlineData("QuietSeconds", "9")]
+    [InlineData("QuietSeconds", "3601")]
+    [InlineData("Keys", "\"yes\"")]
+    [InlineData("On", "\"yes\"")]
+    public void Verbose_rejects_bad_values(string field, string value)
+    {
+        var path = Write(WithVerbose($"{{ \"{field}\": {value} }}"));
+
+        var ex = Assert.Throws<InvalidDataException>(() => LauncherConfig.Load(path));
+        Assert.Contains(path, ex.Message);
+        Assert.Contains(field, ex.Message);
+    }
+
     [Fact]
     public void PhoneMicDefaultsToFalseAndReadsTrue()
     {

@@ -59,6 +59,18 @@ public sealed record WeatherLocation(string? Name, double Latitude, double Longi
 /// <summary>The listener the phone remote connects to. Off unless launcher.json turns it on.</summary>
 public sealed record PhoneRemoteSettings(bool Enabled, int Port);
 
+/// <summary>
+/// What the verbose log records. Off unless launcher.json turns it on; every part reads false while <c>On</c> is false,
+/// so a part flag alone never starts anything.
+/// </summary>
+public sealed record VerboseSettings(
+    bool On, bool Keys, bool Pointer, bool Messages, bool Pages, bool Video, bool Display, bool Front, bool Screen,
+    bool Chromium, int ChromiumLevel, bool Trace, bool TraceOnQuietKey, int QuietSeconds, bool Mark, int KeepDays, int MaxMegabytes)
+{
+    public static VerboseSettings Off { get; } = new(false, false, false, false, false, false, false, false, false,
+        false, 0, false, false, 60, false, 7, 2000);
+}
+
 public sealed class LauncherConfig
 {
     private const double MinBoostGain = 1;
@@ -66,6 +78,13 @@ public sealed class LauncherConfig
     private const int DefaultPhoneRemotePort = 47800;
     private const int MinPhoneRemotePort = 1024;
     private const int MaxPhoneRemotePort = 65535;
+    private const int MaxChromiumLevel = 2;
+    private const int MinKeepDays = 1;
+    private const int MaxKeepDays = 90;
+    private const int MinMegabytes = 50;
+    private const int MaxMegabytes = 100000;
+    private const int MinQuietSeconds = 10;
+    private const int MaxQuietSeconds = 3600;
     private const double MinMotionTime = 0.5;
     private const double MaxMotionTime = 4;
 
@@ -99,6 +118,7 @@ public sealed class LauncherConfig
     public bool RequireHdr { get; }
     public WeatherLocation? Location { get; }
     public PhoneRemoteSettings PhoneRemote { get; }
+    public VerboseSettings Verbose { get; }
     public string Locale { get; }
     public string Unit { get; }
     public string Clock { get; }
@@ -124,7 +144,7 @@ public sealed class LauncherConfig
     public IReadOnlyList<string> SpotlightFolders { get; }
     public string LogPath { get; }
 
-    private LauncherConfig(Raw raw, IReadOnlyList<int> homeKeys, IReadOnlyList<int> swallowKeys, IReadOnlyList<AppDefinition> apps, WeatherLocation? location, PhoneRemoteSettings phoneRemote)
+    private LauncherConfig(Raw raw, IReadOnlyList<int> homeKeys, IReadOnlyList<int> swallowKeys, IReadOnlyList<AppDefinition> apps, WeatherLocation? location, PhoneRemoteSettings phoneRemote, VerboseSettings verbose)
     {
         Apps = apps;
         HomeKeyVks = homeKeys;
@@ -134,6 +154,7 @@ public sealed class LauncherConfig
         RequireHdr = raw.RequireHdr;
         Location = location;
         PhoneRemote = phoneRemote;
+        Verbose = verbose;
         Locale = raw.Locale;
         Unit = raw.Unit;
         Clock = raw.Clock;
@@ -175,7 +196,7 @@ public sealed class LauncherConfig
         if (raw.SpotlightFolders is null || raw.SpotlightFolders.Any(f => f is null))
             throw new InvalidDataException($"{path}: the SpotlightFolders field must be a list of folder paths (it may be empty, not null).");
 
-        return new LauncherConfig(raw, ReadHomeKeys(path, raw.HomeKeyVk), ReadSwallowKeys(path, raw.SwallowKeyVks), apps, ReadLocation(path, raw.Location), ReadPhoneRemote(path, raw.PhoneRemote));
+        return new LauncherConfig(raw, ReadHomeKeys(path, raw.HomeKeyVk), ReadSwallowKeys(path, raw.SwallowKeyVks), apps, ReadLocation(path, raw.Location), ReadPhoneRemote(path, raw.PhoneRemote), ReadVerbose(path, raw.Verbose));
     }
 
     // A single key code or a list of them, each a virtual-key code from 1 to 255.
@@ -310,6 +331,30 @@ public sealed class LauncherConfig
         return new PhoneRemoteSettings(phone?.Enabled ?? false, port);
     }
 
+    // Missing means off. The numbers are checked even when it is off, so a typo shows up before it is turned on.
+    // A part is on when Verbose is on and the part is not set to false.
+    private static VerboseSettings ReadVerbose(string path, RawVerbose? raw)
+    {
+        var chromiumLevel = raw?.ChromiumLevel ?? 0;
+        if (chromiumLevel is < 0 or > MaxChromiumLevel)
+            throw new InvalidDataException($"{path}: the Verbose.ChromiumLevel field must be 0, 1 or 2, or left out for 0.");
+        var keepDays = raw?.KeepDays ?? 7;
+        if (keepDays is < MinKeepDays or > MaxKeepDays)
+            throw new InvalidDataException($"{path}: the Verbose.KeepDays field must be a number of days from {MinKeepDays} to {MaxKeepDays}, or left out for 7.");
+        var megabytes = raw?.MaxMegabytes ?? 2000;
+        if (megabytes is < MinMegabytes or > MaxMegabytes)
+            throw new InvalidDataException($"{path}: the Verbose.MaxMegabytes field must be a number from {MinMegabytes} to {MaxMegabytes}, or left out for 2000.");
+        var quiet = raw?.QuietSeconds ?? 60;
+        if (quiet is < MinQuietSeconds or > MaxQuietSeconds)
+            throw new InvalidDataException($"{path}: the Verbose.QuietSeconds field must be a number of seconds from {MinQuietSeconds} to {MaxQuietSeconds}, or left out for 60.");
+
+        var on = raw?.On ?? false;
+        bool Part(bool? flag) => on && (flag ?? true);
+        return new VerboseSettings(on, Part(raw?.Keys), Part(raw?.Pointer), Part(raw?.Messages), Part(raw?.Pages),
+            Part(raw?.Video), Part(raw?.Display), Part(raw?.Front), Part(raw?.Screen), Part(raw?.Chromium), chromiumLevel,
+            Part(raw?.Trace), Part(raw?.TraceOnQuietKey), quiet, Part(raw?.Mark), keepDays, megabytes);
+    }
+
     // The page reads this as window.TV_HOME_CONFIG, in the shape the vendored custom-tv web app expects.
     // The apps and boostApps are the layout's, so the first paint already has the home row as the family arranged it.
     public string ToPageConfigScript(AppLayout layout)
@@ -351,6 +396,7 @@ public sealed class LauncherConfig
         public bool RequireHdr { get; set; } = true;
         public RawLocation? Location { get; set; }
         public RawPhoneRemote? PhoneRemote { get; set; }
+        public RawVerbose? Verbose { get; set; }
         public string Locale { get; set; } = "en-GB";
         public string Unit { get; set; } = "C";
         public string Clock { get; set; } = "24";
@@ -431,6 +477,28 @@ public sealed class LauncherConfig
     {
         public bool? Enabled { get; set; }
         public int? Port { get; set; }
+    }
+
+    // Every field nullable, so a missing one is told apart from a value.
+    private sealed class RawVerbose
+    {
+        public bool? On { get; set; }
+        public bool? Keys { get; set; }
+        public bool? Pointer { get; set; }
+        public bool? Messages { get; set; }
+        public bool? Pages { get; set; }
+        public bool? Video { get; set; }
+        public bool? Display { get; set; }
+        public bool? Front { get; set; }
+        public bool? Screen { get; set; }
+        public bool? Chromium { get; set; }
+        public int? ChromiumLevel { get; set; }
+        public bool? Trace { get; set; }
+        public bool? TraceOnQuietKey { get; set; }
+        public int? QuietSeconds { get; set; }
+        public bool? Mark { get; set; }
+        public int? KeepDays { get; set; }
+        public int? MaxMegabytes { get; set; }
     }
 
     private sealed class RawLocation
