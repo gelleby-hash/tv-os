@@ -54,7 +54,8 @@ public sealed class BlackDetectorTests
     public void Dark_scene_with_subtitle_is_picture()
     {
         var detector = new BlackDetector();
-        // A dim grey subtitle line on black, as measured on the dev PC (2026-11-29): about 0.14 at grey 40 of 255.
+        // A dim grey subtitle line on black, as measured on the dev PC on a synthetic page (2026-11-29): about 0.14 at
+        // grey 40 of 255.
         const double dimSubtitle = 0.14;
         Assert.True(BlackDetector.Threshold < dimSubtitle / 4, "the threshold leaves a margin under a dim subtitle");
 

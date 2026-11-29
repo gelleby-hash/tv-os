@@ -46,6 +46,8 @@ internal sealed unsafe class CaptureCopier : IScreenCopier
     /// <summary>How the border and the update limit went: "off", "on", or why not.</summary>
     internal string Border { get; private set; } = "not set";
     internal string UpdateLimit { get; private set; } = "not set";
+    public int Restarts { get; private set; }
+    private bool _started;
 
     public ScreenSample? Copy(IntPtr window, string? thumbnailPath)
     {
@@ -144,6 +146,9 @@ internal sealed unsafe class CaptureCopier : IScreenCopier
         UpdateLimit = LimitUpdates(session);
         _last = null;
         _closed = false;
+        if (_started)
+            Restarts++;
+        _started = true;
         _session.StartCapture();
         Description = $"graphics capture, {_output.Describe()}, R16G16B16A16_FLOAT, border {Border}, update limit {UpdateLimit}";
     }

@@ -123,6 +123,32 @@ public sealed class ScreenWatchTests
     }
 
     [Fact]
+    public void A_restart_forgets_the_last_picture()
+    {
+        using var watch = Watch();
+        Run(watch, 0.8, 0);
+        _copier.Restarts = 1;
+
+        Run(watch, double.NaN, double.NaN, double.NaN, double.NaN);
+
+        Assert.DoesNotContain(_verbose, l => l.StartsWith("black"));
+        Assert.Single(_verbose, l => l == "copy restarted (mode or HDR change)");
+    }
+
+    [Fact]
+    public void After_a_restart_a_real_black_picture_reaches_black()
+    {
+        using var watch = Watch();
+        Run(watch, 0.8);
+        _copier.Restarts = 1;
+
+        Run(watch, double.NaN, 0, 0, 0);
+
+        Assert.Single(_verbose, l => l == "copy restarted (mode or HDR change)");
+        Assert.Single(_verbose, l => l.StartsWith("black; app youtube"));
+    }
+
+    [Fact]
     public void A_failing_front_or_listener_never_stops_the_watch()
     {
         var watch = new ScreenWatch(_copier, Launcher, () => throw new InvalidOperationException("dispatcher gone"), _verbose.Add, _log.Add, Screens);
@@ -147,6 +173,8 @@ public sealed class ScreenWatchTests
         public readonly List<string> Thumbnails = [];
 
         public string Description => "fake copier";
+
+        public int Restarts { get; set; }
 
         public ScreenSample? Copy(IntPtr window, string? thumbnailPath)
         {

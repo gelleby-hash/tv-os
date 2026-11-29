@@ -12,7 +12,8 @@ public sealed record ScreenFront(string App, string? LastVideoTick, bool Protect
 /// measured for black (<see cref="BlackDetector"/>). Each change is a line, <c>black</c> or <c>picture back after N.N s</c>,
 /// with the app in front and the video part's last tick, and a thumbnail in the screens folder; a summary line each
 /// minute. A copy with no new picture yet (a new copier on a still screen) is not a failure: until a picture comes the
-/// last copy's values stand for the screen, so a screen that goes black and stops changing still reaches black. A copy
+/// last copy's values stand for the screen, so a screen that goes black and stops changing still reaches black, but not
+/// across a restart of the copy (a mode or HDR change), after which only a new picture counts. A copy
 /// that fails stops the part for good, with one line in each log. Nothing here throws into the launcher, and the
 /// window's thread never waits for a copy.
 /// </summary>
@@ -35,6 +36,7 @@ public sealed class ScreenWatch : IDisposable
     private bool _described;
     private ScreenSample? _lastSample;
     private long _lastSampleStamp;
+    private int _restarts;
     private DateTime? _minuteFrom;
     private int _copies;
     private double _brightness, _copyMs, _longest;
@@ -96,6 +98,13 @@ public sealed class ScreenWatch : IDisposable
         var sample = Copy(null);
         if (_stopped)
             return false;
+        if (_copier.Restarts != _restarts)
+        {
+            // A new copy after a mode or HDR change: the picture from before it says nothing about the screen now.
+            _restarts = _copier.Restarts;
+            _lastSample = null;
+            _verbose("copy restarted (mode or HDR change)");
+        }
         if (sample is not null)
         {
             if (!_described)

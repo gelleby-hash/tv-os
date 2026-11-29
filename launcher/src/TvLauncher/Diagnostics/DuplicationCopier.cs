@@ -39,7 +39,8 @@ internal sealed unsafe class DuplicationCopier : IScreenCopier
     /// <summary>Pictures in which Windows says it blacked out protected content.</summary>
     internal int ProtectedMasked { get; private set; }
 
-    internal int Restarts { get; private set; }
+    public int Restarts { get; private set; }
+    private bool _started;
 
     public ScreenSample? Copy(IntPtr window, string? thumbnailPath)
     {
@@ -124,7 +125,6 @@ internal sealed unsafe class DuplicationCopier : IScreenCopier
         for (var tries = 1; ; tries++)
         {
             Thread.Sleep(RestartWait);
-            Restarts++;
             try
             {
                 Start(monitor);
@@ -160,6 +160,9 @@ internal sealed unsafe class DuplicationCopier : IScreenCopier
         ((delegate* unmanaged[Stdcall]<IntPtr, OUTDUPL_DESC*, void>)Com.Slot(_duplication, 7))(_duplication, &desc);
         // A new duplication may come in another format: the last picture is not reused across it.
         _last = null;
+        if (_started)
+            Restarts++;
+        _started = true;
         Description = $"desktop duplication, {_output.Describe()}, {ScreenShrink.FormatName(desc.Format)}"
             + (desc.DesktopImageInSystemMemory != 0 ? ", picture in system memory" : "")
             + $", read at {desc.Width >> ScreenShrink.LevelFor(desc.Width, desc.Height)}x{desc.Height >> ScreenShrink.LevelFor(desc.Width, desc.Height)}";

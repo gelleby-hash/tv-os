@@ -21,4 +21,10 @@ public interface IScreenCopier : IDisposable
     /// opens), and writes a 320 x 180 JPEG of it to <paramref name="thumbnailPath"/> when one is given.
     /// </summary>
     ScreenSample? Copy(IntPtr window, string? thumbnailPath);
+
+    /// <summary>
+    /// How many times the copy was started again after its first start (Windows ended it at a mode or HDR change, or the
+    /// launcher moved screen). A copy after a restart may have no picture yet: what was copied before no longer counts.
+    /// </summary>
+    int Restarts { get; }
 }

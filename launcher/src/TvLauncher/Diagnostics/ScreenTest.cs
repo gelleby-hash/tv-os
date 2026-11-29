@@ -129,7 +129,7 @@ internal static class ScreenTest
                     report.AppendLine(Invariant($"  pictures: {d.NewPictures} new, {d.SamePictures} unchanged, {d.ProtectedMasked} with protected content blacked out, {d.Restarts} restarts"));
                     break;
                 case CaptureCopier c:
-                    report.AppendLine(Invariant($"  pictures: {c.NewPictures} new, {c.SamePictures} unchanged, {c.Delivered} delivered by Windows"));
+                    report.AppendLine(Invariant($"  pictures: {c.NewPictures} new, {c.SamePictures} unchanged, {c.Delivered} delivered by Windows, {c.Restarts} restarts"));
                     break;
             }
             if (thumbnail is not null && File.Exists(thumbnail))
