@@ -29,7 +29,7 @@ class ProtocolTest {
     fun ParsesTheLauncherMessages() {
         // Exactly what RemoteProtocol.State and RemoteProtocol.Mic write.
         assertEquals(
-            LauncherMessage.State("youtube", true),
+            LauncherMessage.State("youtube", true, false),
             Protocol.parse("""{"v":1,"type":"state","app":"youtube","micAvailable":true}"""),
         )
         assertEquals(
@@ -41,7 +41,7 @@ class ProtocolTest {
     @Test
     fun ParsesNullsAsNull() {
         assertEquals(
-            LauncherMessage.State(null, false),
+            LauncherMessage.State(null, false, false),
             Protocol.parse("""{"v":1,"type":"state","app":null,"micAvailable":false}"""),
         )
         assertEquals(
@@ -61,5 +61,46 @@ class ProtocolTest {
         assertNull(Protocol.parse("""{"v":1,"type":"power"}"""))
         assertNull(Protocol.parse("""{"v":1,"type":"state","app":"youtube","micAvailable":"yes"}"""))
         assertNull(Protocol.parse("""{"v":1,"type":"mic","reason":"timeout"}"""))
+    }
+
+    @Test
+    fun mark_json() {
+        assertEquals("""{"v":1,"type":"mark"}""", Protocol.mark())
+    }
+
+    @Test
+    fun parse_state_with_mark() {
+        assertEquals(
+            LauncherMessage.State(null, false, true),
+            Protocol.parse("""{"v":1,"type":"state","app":null,"micAvailable":false,"mark":true}"""),
+        )
+    }
+
+    @Test
+    fun parse_state_without_mark_is_false() {
+        // An older launcher sends no mark field, so the button stays hidden.
+        assertEquals(
+            LauncherMessage.State("youtube", true, false),
+            Protocol.parse("""{"v":1,"type":"state","app":"youtube","micAvailable":true}"""),
+        )
+    }
+
+    @Test
+    fun parse_marked() {
+        assertEquals(
+            LauncherMessage.Marked("saved"),
+            Protocol.parse("""{"v":1,"type":"marked","trace":"saved"}"""),
+        )
+        assertNull(Protocol.parse("""{"v":1,"type":"marked"}"""))
+    }
+
+    @Test
+    fun mark_texts() {
+        assertEquals("Marked, trace saved", markText("saved"))
+        assertEquals("Marked, trace busy", markText("busy"))
+        assertEquals("Marked, no trace (off)", markText("off"))
+        assertEquals("Marked, trace limit reached", markText("limit"))
+        assertEquals("Marked, trace failed", markText("failed"))
+        assertEquals("Marked, trace failed", markText("anything else"))
     }
 }

@@ -14,10 +14,13 @@ public sealed record MicStartMessage : RemoteMessage;
 
 public sealed record MicStopMessage : RemoteMessage;
 
+/// <summary>The phone's Mark button: note this moment in the verbose logs (spec, "Mark (phone remote)").</summary>
+public sealed record MarkMessage : RemoteMessage;
+
 /// <summary>
 /// The phone remote's wire format, version 1. Phone to launcher: <c>{"v":1,"type":"press","key":"up"}</c>,
-/// <c>{"v":1,"type":"micStart"}</c>, <c>{"v":1,"type":"micStop"}</c> (binary frames carry audio). Launcher to
-/// phone: <see cref="State"/> and <see cref="Mic"/>. Anything else, including another version, an unknown key
+/// <c>{"v":1,"type":"micStart"}</c>, <c>{"v":1,"type":"micStop"}</c>, <c>{"v":1,"type":"mark"}</c> (binary frames carry audio). Launcher to
+/// phone: <see cref="State"/>, <see cref="Mic"/> and <see cref="Marked"/>. Anything else, including another version, an unknown key
 /// or text that is not a JSON object, parses to null: the text comes from the network, so it never throws.
 /// </summary>
 public static class RemoteProtocol
@@ -59,6 +62,7 @@ public static class RemoteProtocol
                 "press" when Text(root, "key") is { } name && Keys.TryGetValue(name, out var key) => new PressMessage(key),
                 "micStart" => new MicStartMessage(),
                 "micStop" => new MicStopMessage(),
+                "mark" => new MarkMessage(),
                 _ => null,
             };
         }
@@ -70,9 +74,14 @@ public static class RemoteProtocol
         }
     }
 
-    /// <summary>What is in front (<paramref name="appId"/>, null on the home screen) and whether its mic button works.</summary>
-    public static string State(string? appId, bool micAvailable) =>
-        $$"""{"v":{{Version}},"type":"state","app":{{Quote(appId)}},"micAvailable":{{Bool(micAvailable)}}}""";
+    /// <summary>What is in front (<paramref name="appId"/>, null on the home screen), whether its mic button works and
+    /// whether the phone should show its Mark button.</summary>
+    public static string State(string? appId, bool micAvailable, bool mark) =>
+        $$"""{"v":{{Version}},"type":"state","app":{{Quote(appId)}},"micAvailable":{{Bool(micAvailable)}},"mark":{{Bool(mark)}}}""";
+
+    /// <summary>The answer to a mark: what became of the trace ("saved", "busy", "off", "limit" or "failed").</summary>
+    public static string Marked(string trace) =>
+        $$"""{"v":{{Version}},"type":"marked","trace":{{Quote(trace)}}}""";
 
     /// <summary>Whether a listening session runs, and why it ended (for example "timeout"), or null.</summary>
     public static string Mic(bool listening, string? reason) =>

@@ -95,11 +95,15 @@ fun RemoteScreen(
     changeAddress: (String) -> Unit,
     mic: MicLook,
     tapMic: () -> Unit,
+    markShown: Boolean,
+    markNote: String?,
+    tapMark: () -> Unit,
 ) {
     var editing by remember { mutableStateOf(false) }
     // The dark background runs under the system bars; the controls keep clear of them.
     Column(Modifier.fillMaxSize().background(Screen).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         StatusLine(connected, Settings.nameOf(address) ?: address, onLongPress = { editing = true })
+        MarkBar(markShown, markNote, tapMark)
         // The mockup's spacing, with the controls in the middle of a taller screen where the thumb reaches.
         Column(
             Modifier.fillMaxWidth().weight(1f),
@@ -145,6 +149,21 @@ private fun StatusLine(connected: Boolean, place: String, onLongPress: () -> Uni
         Text(if (connected) "$place connected" else "$place not connected", color = Muted, fontSize = 12.sp)
         Spacer(Modifier.weight(1f))
         Text("TV remote", color = Muted, fontSize = 12.sp)
+    }
+}
+
+/**
+ * The Mark button, small and at the top, away from the D-pad: shown only while the launcher's state says verbose
+ * logging has Mark on. The launcher's answer shows beside it for a few seconds.
+ */
+@Composable
+private fun MarkBar(shown: Boolean, note: String?, tap: () -> Unit) {
+    if (!shown)
+        return
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = tap) { Text("Mark", color = Muted, fontSize = 12.sp) }
+        if (note != null)
+            Text(note, color = Notice, fontSize = 12.sp, maxLines = 1)
     }
 }
 

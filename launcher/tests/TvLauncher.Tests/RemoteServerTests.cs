@@ -158,7 +158,7 @@ public sealed class RemoteServerTests : IAsyncDisposable
         var first = await ConnectAsync();
         var second = await ConnectAsync();
         await both.Task.WaitAsync(Timeout);
-        var state = RemoteProtocol.State("youtube", true);
+        var state = RemoteProtocol.State("youtube", true, false);
 
         await _server.BroadcastAsync(state);
 

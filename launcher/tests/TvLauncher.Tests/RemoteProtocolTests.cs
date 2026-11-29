@@ -58,9 +58,28 @@ public sealed class RemoteProtocolTests
     [Fact]
     public void StateAndMicJson()
     {
-        Assert.Equal("""{"v":1,"type":"state","app":null,"micAvailable":false}""", RemoteProtocol.State(null, false));
-        Assert.Equal("""{"v":1,"type":"state","app":"youtube","micAvailable":true}""", RemoteProtocol.State("youtube", true));
+        Assert.Equal("""{"v":1,"type":"state","app":null,"micAvailable":false,"mark":false}""", RemoteProtocol.State(null, false, false));
+        Assert.Equal("""{"v":1,"type":"state","app":"youtube","micAvailable":true,"mark":false}""", RemoteProtocol.State("youtube", true, false));
         Assert.Equal("""{"v":1,"type":"mic","listening":false,"reason":"timeout"}""", RemoteProtocol.Mic(false, "timeout"));
         Assert.Equal("""{"v":1,"type":"mic","listening":true,"reason":null}""", RemoteProtocol.Mic(true, null));
+    }
+
+    [Fact]
+    public void Parse_mark()
+    {
+        Assert.IsType<MarkMessage>(RemoteProtocol.Parse("""{"v":1,"type":"mark"}"""));
+    }
+
+    [Fact]
+    public void State_carries_mark()
+    {
+        Assert.Equal("""{"v":1,"type":"state","app":null,"micAvailable":false,"mark":true}""", RemoteProtocol.State(null, false, true));
+    }
+
+    [Fact]
+    public void Marked_json()
+    {
+        Assert.Equal("""{"v":1,"type":"marked","trace":"saved"}""", RemoteProtocol.Marked("saved"));
+        Assert.Equal("""{"v":1,"type":"marked","trace":"busy"}""", RemoteProtocol.Marked("busy"));
     }
 }

@@ -42,7 +42,9 @@ class MainActivity : ComponentActivity() {
                 val connected by remote.connected.collectAsState()
                 val address by remote.address.collectAsState()
                 val mic by remote.micLook.collectAsState()
-                RemoteScreen(connected, address, remote::press, remote::changeAddress, mic, ::tapMic)
+                val markShown by remote.markShown.collectAsState()
+                val markNote by remote.markNote.collectAsState()
+                RemoteScreen(connected, address, remote::press, remote::changeAddress, mic, ::tapMic, markShown, markNote, remote::markTap)
             }
         }
     }

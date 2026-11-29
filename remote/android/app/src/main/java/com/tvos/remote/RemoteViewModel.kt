@@ -9,6 +9,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +42,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application),
     private val _micLook = MutableStateFlow(mic.look(connected = false))
     val micLook: StateFlow<MicLook> = _micLook.asStateFlow()
 
+    // The Mark button shows only while the launcher's latest state says so; the note is the answer to a mark.
+    private val _markShown = MutableStateFlow(false)
+    val markShown: StateFlow<Boolean> = _markShown.asStateFlow()
+
+    private val _markNote = MutableStateFlow<String?>(null)
+    val markNote: StateFlow<String?> = _markNote.asStateFlow()
+    private var noteJob: Job? = null
+
     init {
         follow()
     }
@@ -54,6 +63,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application),
         started = false
         client.stop()
         mic.reset()
+        _markShown.value = false
         update()
     }
 
@@ -82,6 +92,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application),
         _address.value = value
         client.stop()
         mic.reset()
+        _markShown.value = false
         update()
         client = newClient(value)
         follow()
@@ -102,6 +113,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application),
         update()
     }
 
+    /** The Mark button: asks the launcher to note this moment in its logs. The answer comes back as a note. */
+    fun markTap() {
+        client.send(Protocol.mark())
+    }
+
     /** The owner refused the microphone: say so, and do nothing else. */
     fun micNotAllowed() {
         mic.refused(MicButton.NOT_ALLOWED)
@@ -120,10 +136,23 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application),
 
     private fun onMessage(message: LauncherMessage) {
         when (message) {
-            is LauncherMessage.State -> mic.onState(message.micAvailable)
+            is LauncherMessage.State -> {
+                mic.onState(message.micAvailable)
+                _markShown.value = message.mark
+            }
+            is LauncherMessage.Marked -> showNote(markText(message.trace))
             is LauncherMessage.Mic -> if (mic.onMic(message.listening, message.reason)) record()
         }
         update()
+    }
+
+    private fun showNote(text: String) {
+        noteJob?.cancel()
+        _markNote.value = text
+        noteJob = viewModelScope.launch {
+            delay(NOTE_MILLIS)
+            _markNote.value = null
+        }
     }
 
     // The launcher is listening for this phone: the sound goes as binary frames, straight from the recording
@@ -162,8 +191,10 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application),
             current.connected.collect {
                 _connected.value = it
                 // A lost connection ends the launcher's session without a word, so the phone ends its own.
-                if (!it)
+                if (!it) {
                     mic.reset()
+                    _markShown.value = false
+                }
                 update()
             }
         }
@@ -183,5 +214,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application),
         else
             VibrationEffect.createOneShot(10, VibrationEffect.DEFAULT_AMPLITUDE)
         vibrator?.vibrate(effect)
+    }
+
+    private companion object {
+        const val NOTE_MILLIS = 3000L
     }
 }

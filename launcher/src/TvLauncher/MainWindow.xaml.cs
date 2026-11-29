@@ -351,6 +351,9 @@ public partial class MainWindow : Window
                 case MicStopMessage:
                     Dispatcher.InvokeAsync(() => mic.StopAsync(connection));
                     break;
+                case MarkMessage:
+                    Dispatcher.InvokeAsync(() => OnRemoteMark(connection));
+                    break;
             }
         };
         remote.AudioReceived += (connection, pcm) => Dispatcher.InvokeAsync(() => mic.Audio(connection, pcm));
@@ -385,6 +388,26 @@ public partial class MainWindow : Window
         }
     }
 
+    // The phone's Mark button: noted in both logs, a thumbnail, the trace when Trace is on; the phone is told what
+    // became of the trace. A phone that asks while Mark is off (an old state) is ignored.
+    private async void OnRemoteMark(RemoteConnection connection)
+    {
+        try
+        {
+            if (!_config.Verbose.Mark || _remote is not { } remote)
+                return;
+            Log("mark: from phone");
+            _verbose?.Write("mark", "from phone");
+            var result = await SaveTraceAsync(TraceReason.Mark);
+            var trace = result.StartsWith("failed", StringComparison.Ordinal) ? "failed" : result;
+            await remote.SendAsync(connection, RemoteProtocol.Marked(trace));
+        }
+        catch (Exception ex)
+        {
+            Log("remote: mark failed: " + ex.Message);
+        }
+    }
+
     private bool MicAllowed(string appId) => _config.Apps.Any(a => a.Id == appId) && _layout.Chosen(appId).PhoneMic;
 
     // A voice search ends when its app is no longer in front; then every phone hears what is.
@@ -406,7 +429,7 @@ public partial class MainWindow : Window
         {
             var id = _switcher?.CurrentAppId;
             var mic = id is not null && MicAllowed(id) && _mic is { IsIdle: true };
-            var state = RemoteProtocol.State(id, mic);
+            var state = RemoteProtocol.State(id, mic, _config.Verbose.Mark);
             await (to is null ? remote.BroadcastAsync(state) : remote.SendAsync(to, state));
         }
         catch (Exception ex)
@@ -1051,9 +1074,14 @@ public partial class MainWindow : Window
     // on this thread: the save runs on its own and gives "saved", "busy", "limit", "off" or "failed: why".
     private Task<string> SaveTraceAsync(TraceReason reason, string? why = null)
     {
-        if (_trace is not { } trace)
-            return Task.FromResult("off");
         var name = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + TraceTriggers.Name(reason) + ".jpg";
+        // A mark keeps its thumbnail even with Trace off; the other triggers only run with it on.
+        if (_trace is not { } trace)
+        {
+            if (reason == TraceReason.Mark)
+                _screenWatch?.SaveThumbnail(Path.Combine(DataFolder, "verbose", "screens", name));
+            return Task.FromResult("off");
+        }
         var thumbnail = _screenWatch?.SaveThumbnail(Path.Combine(DataFolder, "verbose", "screens", name)) == true
             ? "thumbnail " + name
             : "no thumbnail (screen part off)";

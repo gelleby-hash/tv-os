@@ -23,8 +23,11 @@ enum class RemoteKey(val wire: String) {
 
 /** A message from the launcher. */
 sealed interface LauncherMessage {
-    /** What is in front ([app], null on the home screen) and whether its mic button works. */
-    data class State(val app: String?, val micAvailable: Boolean) : LauncherMessage
+    /** What is in front ([app], null on the home screen), whether its mic button works and whether to show Mark. */
+    data class State(val app: String?, val micAvailable: Boolean, val mark: Boolean) : LauncherMessage
+
+    /** What became of the trace a mark asked for: saved, busy, off, limit or failed. */
+    data class Marked(val trace: String) : LauncherMessage
 
     /** Whether a listening session runs, and why it ended (for example "timeout"), or null. */
     data class Mic(val listening: Boolean, val reason: String?) : LauncherMessage
@@ -46,6 +49,8 @@ object Protocol {
 
     fun micStop(): String = """{"v":$VERSION,"type":"micStop"}"""
 
+    fun mark(): String = """{"v":$VERSION,"type":"mark"}"""
+
     fun parse(json: String): LauncherMessage? {
         val root = try {
             JSONObject(json)
@@ -59,8 +64,10 @@ object Protocol {
             "state" -> {
                 val app = textOrNull(root, "app") ?: return null
                 val micAvailable = root.opt("micAvailable") as? Boolean ?: return null
-                LauncherMessage.State(app.value, micAvailable)
+                // An older launcher sends no mark field: the button stays hidden.
+                LauncherMessage.State(app.value, micAvailable, root.opt("mark") as? Boolean ?: false)
             }
+            "marked" -> LauncherMessage.Marked(root.opt("trace") as? String ?: return null)
             "mic" -> {
                 val listening = root.opt("listening") as? Boolean ?: return null
                 val reason = textOrNull(root, "reason") ?: return null
@@ -77,4 +84,13 @@ object Protocol {
         val value = root.opt(name)
         return if (value == JSONObject.NULL) Text(null) else (value as? String)?.let(::Text)
     }
+}
+
+/** The short message after a mark, from the launcher's `trace` answer. */
+fun markText(trace: String): String = when (trace) {
+    "saved" -> "Marked, trace saved"
+    "busy" -> "Marked, trace busy"
+    "off" -> "Marked, no trace (off)"
+    "limit" -> "Marked, trace limit reached"
+    else -> "Marked, trace failed"
 }
