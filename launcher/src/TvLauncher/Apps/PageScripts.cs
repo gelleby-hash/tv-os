@@ -186,7 +186,8 @@ internal static class PageScripts
 
     // Runs in every frame of an app view when Verbose.Video, Pages or Screen is on, after HidePlayReady so that it
     // reports what the page asked for even when HidePlayReady then refuses it. Posts {tvVerbose:{kind,...}} to the
-    // launcher: video events at once, one videoTick a second while any video plays (the timer stops when none does),
+    // launcher: video events at once (a playing video first seen by its timeupdate as "found"), one videoTick a second
+    // while any video plays (the timer stops when none does),
     // visibility, fullscreen, focus, and the key system with the robustness strings of each
     // navigator.requestMediaKeySystemAccess call, which is passed through unchanged. Nothing else of the page's
     // calls is sent. Does nothing without chrome.webview, runs once a frame, and never throws into the page.
@@ -240,6 +241,15 @@ internal static class PageScripts
               try {
                 const v = e && e.target;
                 if (!v || v.tagName !== 'VIDEO') return;
+                // Netflix starts its video playing before the video is in the page, so play and playing never arrive here and
+                // the video plays on with only timeupdate: a playing video not yet held is reported once as found.
+                if (e.type === 'timeupdate') {
+                  if (live.has(v) || v.paused || v.ended) return;
+                  live.add(v);
+                  post('video', { event: 'found', index: idOf(v), time: num(v.currentTime, 10), w: num(v.videoWidth, 1), h: num(v.videoHeight, 1) });
+                  if (timer === null) timer = setInterval(tick, 1000);
+                  return;
+                }
                 live.forEach((x) => { if (x.isConnected === false) live.delete(x); });
                 // Held only while it plays, so a video that never plays or is replaced is not kept alive.
                 if (e.type === 'play' || e.type === 'playing') live.add(v);
@@ -250,7 +260,7 @@ internal static class PageScripts
                 if ((e.type === 'play' || e.type === 'playing') && timer === null) timer = setInterval(tick, 1000);
               } catch (err) { }
             };
-            ['play', 'pause', 'playing', 'waiting', 'stalled', 'error', 'resize', 'emptied', 'ended']
+            ['play', 'pause', 'playing', 'waiting', 'stalled', 'error', 'resize', 'emptied', 'ended', 'timeupdate']
               .forEach((name) => document.addEventListener(name, onMedia, true));
 
             document.addEventListener('visibilitychange', () => {

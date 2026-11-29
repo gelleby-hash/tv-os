@@ -17,7 +17,7 @@ internal sealed class PageReport
     private const string HardwareKeySystem = "com.microsoft.playready.recommendation.3000";
 
     private static readonly HashSet<string> VideoEvents =
-        ["play", "pause", "playing", "waiting", "stalled", "error", "resize", "emptied", "ended"];
+        ["play", "pause", "playing", "waiting", "stalled", "error", "resize", "emptied", "ended", "found"];
 
     private static readonly Regex Unsafe = new(@"[^A-Za-z0-9._\-]", RegexOptions.Compiled);
 
@@ -106,7 +106,7 @@ internal sealed class PageReport
         var name = m.TryGetProperty("event", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
         if (name is null || !VideoEvents.Contains(name) || _verbose is not { WantsVideo: true })
             return;
-        var text = $"{name} #{Num(m, "index")} {Num(m, "w")}x{Num(m, "h")} at {Num(m, "time")} s";
+        var text = $"{(name == "found" ? "found playing" : name)} #{Num(m, "index")} {Num(m, "w")}x{Num(m, "h")} at {Num(m, "time")} s";
         if (name == "error" && Num(m, "code") != "-")
             text += " code " + Num(m, "code");
         _verbose.Video(text);

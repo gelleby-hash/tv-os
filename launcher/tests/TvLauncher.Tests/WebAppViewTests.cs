@@ -162,6 +162,15 @@ public sealed class WebAppViewTests
     }
 
     [Fact]
+    public void A_video_found_playing_after_its_play_event_was_missed_is_logged()
+    {
+        var lines = new List<string>();
+        var on = ViewVerbose.Create(lines.Add, pages: false, messages: false, video: true)!;
+        new PageReport(on).Handle(Msg("video", ",\"event\":\"found\",\"index\":0,\"time\":407.1,\"w\":1920,\"h\":1080"));
+        Assert.Equal(["video found playing #0 1920x1080 at 407.1 s"], lines);
+    }
+
+    [Fact]
     public void Ticks_set_LastVideoTick_and_VideoPlaying_with_a_two_second_window()
     {
         var now = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);

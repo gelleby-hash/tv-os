@@ -236,3 +236,31 @@ test('never holds a video that is not playing or is detached', () => {
   f.fire('error', fakeVideo());
   assert.equal(count(), 0, 'a detached video is pruned on the next event');
 });
+
+// Netflix calls play() on its video before the video is in the page, so play and playing never reach the
+// document's listeners; once added, the video plays on and only timeupdate arrives (measured 2026-11-29 in a bare
+// WebView2 host on Netflix: play() with isConnected false, then no event at all while it played at 407 s).
+test('a playing video whose play event was missed is found by its timeupdate', () => {
+  const f = fakePage();
+  f.run();
+  assert.ok(f.docListeners.some(l => l.type === 'timeupdate' && l.capture === true), 'timeupdate is captured');
+  const v = fakeVideo({ currentTime: 407.06 });
+  f.fire('timeupdate', v);
+  assert.deepEqual(f.posted, [{ tvVerbose: { kind: 'video', event: 'found', index: 0, time: 407.1, w: 1920, h: 1080 } }]);
+  assert.equal(f.live().length, 1, 'the tick timer starts');
+  f.fire('timeupdate', v);
+  assert.equal(f.posted.length, 1, 'a video already held is not reported again');
+  f.posted.length = 0;
+  f.live()[0].fn();
+  assert.equal(f.posted[0].tvVerbose.kind, 'videoTick');
+  f.fire('pause', v);
+  f.posted.length = 0;
+  v.paused = true;
+  f.fire('timeupdate', v);
+  assert.deepEqual(f.posted, [], 'a paused video is not found (seeking while paused fires timeupdate)');
+  const known = fakeVideo();
+  f.fire('play', known);
+  f.posted.length = 0;
+  f.fire('timeupdate', known);
+  assert.deepEqual(f.posted, [], 'a video whose play event came is not reported twice');
+});
