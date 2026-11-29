@@ -68,6 +68,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _focusTimer;
     private ForegroundProbe? _probe;
     private VerboseLog? _verbose;
+    private int? _chromiumLevel; // Chromium's log level for new views, set at the start (MoveLastChromiumLogs)
     private MouseWatch? _mouseWatch;
     private RepeatFolder? _keyFolder;
     private DispatcherTimer? _keyFlushTimer;
@@ -444,8 +445,8 @@ public partial class MainWindow : Window
     {
         var gain = entry.BoostGain is { } boost && _state.BoostOn ? boost : 1;
         var index = _config.Apps.ToList().FindIndex(a => a.Id == entry.Id);
-        if (_config.Verbose.Chromium)
-            entry = entry with { BrowserArgs = ChromiumLogs.WithLogging(entry.BrowserArgs, _config.Verbose.ChromiumLevel) };
+        if (_chromiumLevel is { } level)
+            entry = entry with { BrowserArgs = ChromiumLogs.WithLogging(entry.BrowserArgs, level) };
         var view = await WebAppView.CreateAsync(entry, Root, _dev, DevPortBase + index, gain, Log, AppVerbose(entry.Id), _config.Verbose.Pages, _config.Verbose.Messages, _config.Verbose.Video, _config.Verbose.Screen);
         view.PhoneMicStopped += () => _mic?.OnPageStopped();
         return view;
@@ -553,11 +554,18 @@ public partial class MainWindow : Window
         timer.Start();
     }
 
-    // With Verbose.Chromium on, keeps the log of the last start before any view starts and overwrites it.
+    // With Verbose.Chromium on, keeps the log of the last start before any view starts and overwrites it, and turns
+    // the log on only once the launcher holds a console without a window for the browser processes to attach to.
     private void MoveLastChromiumLogs()
     {
         if (!_config.Verbose.Chromium)
             return;
+        _chromiumLevel = ChromiumLogs.LevelToUse(true, _config.Verbose.ChromiumLevel, () =>
+        {
+            var ready = ChromiumLogs.ConsoleWithoutWindow(out var detail);
+            _timing.Mark(ready ? $"chromium logs: on, {detail}" : $"chromium logs: off, {detail}");
+            return ready;
+        });
         try
         {
             var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);

@@ -39,6 +39,17 @@ public sealed class ChromiumLogsTests : IDisposable
     }
 
     [Fact]
+    public void LevelToUse_needs_the_console_without_a_window()
+    {
+        var asked = 0;
+        Assert.Null(ChromiumLogs.LevelToUse(false, 1, () => { asked++; return true; }));
+        Assert.Equal(0, asked);
+        Assert.Equal(1, ChromiumLogs.LevelToUse(true, 1, () => { asked++; return true; }));
+        Assert.Equal(1, asked);
+        Assert.Null(ChromiumLogs.LevelToUse(true, 2, () => false));
+    }
+
+    [Fact]
     public void MoveLast_moves_each_profiles_log_with_its_time()
     {
         var time = new DateTime(2026, 11, 28, 9, 5, 7, DateTimeKind.Local);
