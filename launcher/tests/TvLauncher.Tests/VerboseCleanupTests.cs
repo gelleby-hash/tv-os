@@ -148,6 +148,8 @@ public sealed class VerboseCleanupTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_dir, "TvLauncher", "WebView2-youtube"));
         Directory.CreateDirectory(Path.Combine(_dir, "TvLauncher", "other"));
         var logs = VerboseCleanup.ChromiumLiveLogs(_dir);
-        Assert.Equal([Path.Combine(_dir, "TvLauncher", "WebView2-youtube", "chrome_debug.log")], logs);
+        Assert.Equal([
+            Path.Combine(_dir, "TvLauncher", "WebView2-youtube", "chrome_debug.log"),
+            Path.Combine(_dir, "TvLauncher", "WebView2-youtube", "EBWebView", "chrome_debug.log")], logs);
     }
 }

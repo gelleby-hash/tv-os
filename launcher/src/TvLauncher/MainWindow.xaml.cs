@@ -116,6 +116,7 @@ public partial class MainWindow : Window
             {
                 if (_config.Verbose.On)
                     _verbose = VerboseLog.Open(Path.Combine(DataFolder, "verbose"), _timing);
+                MoveLastChromiumLogs();
                 StartVerboseCleanup();
                 StartVerboseTrace();
                 StartVerboseScreen();
@@ -443,6 +444,8 @@ public partial class MainWindow : Window
     {
         var gain = entry.BoostGain is { } boost && _state.BoostOn ? boost : 1;
         var index = _config.Apps.ToList().FindIndex(a => a.Id == entry.Id);
+        if (_config.Verbose.Chromium)
+            entry = entry with { BrowserArgs = ChromiumLogs.WithLogging(entry.BrowserArgs, _config.Verbose.ChromiumLevel) };
         var view = await WebAppView.CreateAsync(entry, Root, _dev, DevPortBase + index, gain, Log, AppVerbose(entry.Id), _config.Verbose.Pages, _config.Verbose.Messages, _config.Verbose.Video, _config.Verbose.Screen);
         view.PhoneMicStopped += () => _mic?.OnPageStopped();
         return view;
@@ -548,6 +551,23 @@ public partial class MainWindow : Window
             display.StopLog();
         };
         timer.Start();
+    }
+
+    // With Verbose.Chromium on, keeps the log of the last start before any view starts and overwrites it.
+    private void MoveLastChromiumLogs()
+    {
+        if (!_config.Verbose.Chromium)
+            return;
+        try
+        {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var moved = ChromiumLogs.MoveLast(localAppData, Path.Combine(DataFolder, "verbose"), DateTime.UtcNow);
+            _timing.Mark($"chromium logs: kept {moved} from the last start");
+        }
+        catch (Exception ex)
+        {
+            _timing.Mark("chromium logs: failed: " + ex.GetType().Name + ": " + ex.Message);
+        }
     }
 
     // Deletes verbose output past KeepDays and over the size cap, and the same for the saved Windows traces (their own

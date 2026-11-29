@@ -11,13 +11,17 @@ public static class VerboseCleanup
     /// <summary>The file Chromium keeps writing in a WebView2 profile when logging is on; the one place its name is set.</summary>
     public const string ChromiumLogName = "chrome_debug.log";
 
-    /// <summary>The Chromium log path inside each <c>WebView2-*</c> profile folder under <c>TvLauncher</c> (they may not exist).</summary>
+    /// <summary>
+    /// The Chromium log paths for each <c>WebView2-*</c> profile folder under <c>TvLauncher</c> (they may not exist): in the
+    /// profile folder and in its <c>EBWebView</c> sub-folder, where WebView2 keeps the user data. Which one Chromium uses
+    /// has not been seen on screen, so both are looked at.
+    /// </summary>
     public static IReadOnlyList<string> ChromiumLiveLogs(string localAppData)
     {
         try
         {
             return Directory.GetDirectories(Path.Combine(localAppData, "TvLauncher"), "WebView2-*")
-                .Select(profile => Path.Combine(profile, ChromiumLogName))
+                .SelectMany(profile => new[] { Path.Combine(profile, ChromiumLogName), Path.Combine(profile, "EBWebView", ChromiumLogName) })
                 .ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
