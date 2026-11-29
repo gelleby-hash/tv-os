@@ -19,6 +19,14 @@ public sealed class KeyboardHookTests
         KeyboardHook.ShouldSwallow(homeKeys ?? HomeKeys, VkBrowserBack, VkApps, VkBrowserSearch, ExtraKeys, appInFront, launcherInFront, vkCode, appTakesNext);
 
     [Fact]
+    public void KeyEvent_reports_every_event_when_ReportAll()
+    {
+        Assert.Null(KeyboardHook.KeyEventFor(false, 39, true, 0, false));
+        Assert.Equal((39, true, false, false), KeyboardHook.KeyEventFor(true, 39, true, 0, false));
+        Assert.Equal((172, false, true, true), KeyboardHook.KeyEventFor(true, 172, false, 0x10, true));
+    }
+
+    [Fact]
     public void ShouldSwallow_ConfiguredHomeKey_Always()
     {
         // The decision does not depend on down, up, repeat or debounce: every event of the key is swallowed.

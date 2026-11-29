@@ -67,6 +67,9 @@ public partial class MainWindow : Window
     private DispatcherTimer? _focusTimer;
     private ForegroundProbe? _probe;
     private VerboseLog? _verbose;
+    private MouseWatch? _mouseWatch;
+    private RepeatFolder? _keyFolder;
+    private DispatcherTimer? _keyFlushTimer;
     private DispatcherTimer? _cleanupTimer;
     private DisplayProbe? _displayProbe;
     private NetworkWatcher? _network;
@@ -134,18 +137,18 @@ public partial class MainWindow : Window
             _bridge.AppMoveRequested += (id, to) => OnAppsRequest(id, _layout.Move(id, to), closeView: false);
             _bridge.AppShowRequested += (id, on) => OnAppsRequest(id, _layout.Show(id, on), closeView: !on);
             _bridge.AppVersionRequested += OnAppVersionRequested;
-            _park = _config.ParkPointer ? new PointerPark(this, Log) : null;
+            _park = _config.ParkPointer ? new PointerPark(this, PointerLog) : null;
             if (_park is not null && _config.AirMouseDevice is { } airMouse)
             {
                 _airMouse = new AirMouse(airMouse, new SendInputKeyPresser(Log), _config.BackKeyVk, _park.Hold);
                 try
                 {
                     _rawMouse = new RawMouseInput(HwndSource.FromHwnd(new WindowInteropHelper(this).Handle), _airMouse.OnReport);
-                    Log($"air mouse: watching {airMouse}");
+                    PointerLog($"air mouse: watching {airMouse}");
                 }
                 catch (Exception ex)
                 {
-                    Log("air mouse: not watched: " + ex.Message);
+                    PointerLog("air mouse: not watched: " + ex.Message);
                 }
             }
             _hook = new KeyboardHook(_config.HomeKeyVks, _config.BackKeyVk, _config.MenuKeyVk, _config.PointerKeyVk, _config.SwallowKeyVks);
@@ -158,6 +161,8 @@ public partial class MainWindow : Window
                 $"key: VK {vk}{(injected ? " injected" : "")} {_sinceStart.Elapsed.TotalSeconds:0.0} s after the start; "
                 + _windows.Keyboard(new WindowInteropHelper(this).Handle));
             _hook.ReportKeys(KeysToReport);
+            StartVerboseKeys();
+            StartVerbosePointer();
             // Hidden by the desktop button (PowerActions.ShowDesktop): the desktop and VLC keep the extra keys.
             IsVisibleChanged += (_, e) =>
             {
@@ -445,7 +450,7 @@ public partial class MainWindow : Window
         if (_airMouse is { Free: true })
         {
             _airMouse.Free = false;
-            Log("air mouse: parked again (Home)");
+            PointerLog("air mouse: parked again (Home)");
         }
         _park?.Park();
     }
@@ -479,7 +484,7 @@ public partial class MainWindow : Window
         if (_airMouse is null)
             return;
         _airMouse.Free = !_airMouse.Free;
-        Log(_airMouse.Free ? "air mouse: free" : "air mouse: parked again");
+        PointerLog(_airMouse.Free ? "air mouse: free" : "air mouse: parked again");
         if (!_airMouse.Free)
             _park?.Park();
     }
@@ -895,6 +900,8 @@ public partial class MainWindow : Window
         _photoTimer?.Stop();
         _focusTimer?.Stop();
         _cleanupTimer?.Stop();
+        _keyFlushTimer?.Stop();
+        _mouseWatch?.Dispose();
         _verbose?.Dispose();
         _probe?.Dispose();
         _displayProbe?.Dispose();
@@ -913,6 +920,62 @@ public partial class MainWindow : Window
 
     private static bool IsHomePage(string uri) =>
         Uri.TryCreate(uri, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.Host == HomeHost;
+
+    // A pointer park or air mouse line: the normal log as always, and the verbose log's pointer part when it is on.
+    private void PointerLog(string message)
+    {
+        Log(message);
+        if (_config.Verbose.Pointer)
+            _verbose?.Write("pointer", message);
+    }
+
+    private void StartVerboseKeys()
+    {
+        if (_hook is not { } hook || _verbose is not { } verbose || !_config.Verbose.Keys)
+            return;
+        var folder = _keyFolder = new RepeatFolder();
+        var handle = new WindowInteropHelper(this).Handle;
+        hook.KeyEvent += (vk, down, injected, swallowed) =>
+        {
+            try
+            {
+                var key = LogRedact.KeyName(vk) + (down ? " down" : " up") + (injected ? ", injected" : "") + (swallowed ? ", kept from the app" : "");
+                var line = folder.Add(key, DateTime.UtcNow);
+                if (folder.Finished is { } run)
+                    verbose.Write("keys", run);
+                if (line is not null)
+                    verbose.Write("keys", $"{line}; {_switcher?.CurrentAppId ?? "home"}; {_windows.Keyboard(handle)}");
+            }
+            catch (Exception ex)
+            {
+                Log("verbose: keys line failed: " + ex.GetType().Name);
+            }
+        };
+        // A held key's count is written within about a second of its last repeat.
+        _keyFlushTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _keyFlushTimer.Tick += (_, _) =>
+        {
+            if (folder.Flush(DateTime.UtcNow) is { } run)
+                verbose.Write("keys", run);
+        };
+        _keyFlushTimer.Start();
+        hook.ReportAll = true;
+    }
+
+    private void StartVerbosePointer()
+    {
+        if (_verbose is not { } verbose || !_config.Verbose.Pointer)
+            return;
+        try
+        {
+            var watch = _mouseWatch = new MouseWatch();
+            watch.Line += line => verbose.Write("pointer", line);
+        }
+        catch (Exception ex)
+        {
+            Log("verbose: pointer part stopped: " + ex.Message);
+        }
+    }
 
     private void Log(string message) => _timing.Mark("log " + message);
 }

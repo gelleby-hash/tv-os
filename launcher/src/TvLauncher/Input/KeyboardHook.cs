@@ -136,6 +136,15 @@ public sealed class KeyboardHook : IDisposable
     /// </summary>
     public event Action<int, bool>? KeyReported;
 
+    /// <summary>
+    /// Raised like <see cref="KeyReported"/> for every key event while <see cref="ReportAll"/> is true: the key, whether it
+    /// went down, whether Windows flagged it injected, and whether the hook kept it from the app (verbose log).
+    /// </summary>
+    public event Action<int, bool, bool, bool>? KeyEvent;
+
+    /// <summary>True while every key event is to be reported through <see cref="KeyEvent"/>. Read on the hook thread, so volatile.</summary>
+    public volatile bool ReportAll;
+
     // How many key-downs are still to be reported; taken on the hook thread.
     private int _reportKeys;
 
@@ -166,6 +175,9 @@ public sealed class KeyboardHook : IDisposable
             var now = Environment.TickCount64;
             if (TakeReport(ref _reportKeys, keyDown))
                 RaiseKeyReported(vkCode, (info.flags & NativeMethods.LLKHF_INJECTED) != 0);
+            var swallow = ShouldSwallow(_homeVks, _backVk, _menuVk, _pointerVk, _swallowVks, appInFront, launcherInFront, vkCode, appTakesNext);
+            if (KeyEventFor(ReportAll, vkCode, keyDown, info.flags, swallow) is { } report)
+                RaiseKeyEvent(report.Vk, report.Down, report.Injected, report.Swallowed);
             if (_homeFilter.ShouldTrigger(vkCode, keyDown, now))
                 RaiseHomePressed(new HomePressedEventArgs(Stopwatch.GetTimestamp()));
             else if (appInFront && _backFilter.ShouldTrigger(vkCode, keyDown, now))
@@ -176,7 +188,7 @@ public sealed class KeyboardHook : IDisposable
                 RaisePointerKeyPressed();
             else if (appInFront && appTakesNext && _nextFilter.ShouldTrigger(vkCode, keyDown, now))
                 Raise(NextPressed);
-            if (ShouldSwallow(_homeVks, _backVk, _menuVk, _pointerVk, _swallowVks, appInFront, launcherInFront, vkCode, appTakesNext))
+            if (swallow)
                 return 1;
         }
         return NativeMethods.CallNextHookEx(IntPtr.Zero, code, message, data);
@@ -210,6 +222,18 @@ public sealed class KeyboardHook : IDisposable
             if (Interlocked.CompareExchange(ref left, current - 1, current) == current)
                 return true;
         }
+    }
+
+    /// <summary>What <see cref="KeyEvent"/> carries for one hook event, or null while not every event is reported.</summary>
+    internal static (int Vk, bool Down, bool Injected, bool Swallowed)? KeyEventFor(bool reportAll, int vk, bool down, uint flags, bool swallowed) =>
+        reportAll ? (vk, down, (flags & NativeMethods.LLKHF_INJECTED) != 0, swallowed) : null;
+
+    private void RaiseKeyEvent(int vkCode, bool down, bool injected, bool swallowed)
+    {
+        if (_context is not null)
+            _context.Post(_ => KeyEvent?.Invoke(vkCode, down, injected, swallowed), null);
+        else
+            ThreadPool.QueueUserWorkItem(_ => KeyEvent?.Invoke(vkCode, down, injected, swallowed));
     }
 
     private void RaiseKeyReported(int vkCode, bool injected)
