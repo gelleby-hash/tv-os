@@ -1094,24 +1094,16 @@ public partial class MainWindow : Window
     }
 
     // The Windows trace: the elevated task keeps it in memory from now, and a black spell, a quiet key or a mark saves it.
-    // Made whenever verbose logging is on, so a quiet key or a mark still logs its line with Trace off. With Trace off
-    // (or verbose logging off) a recording an earlier run started is cancelled instead, once the tasks are set up; with
-    // verbose logging off that writes nothing to either log.
+    // Made whenever verbose logging is on, so a quiet key or a mark still logs its line with Trace off (TraceRecorder.AtStart).
     private void StartVerboseTrace()
     {
-        var requests = Path.Combine(DataFolder, "verbose", "traces");
-        if (_verbose is not { } verbose)
-        {
-            _ = new TraceRecorder(new SchtasksTraceTasks(), requests, TraceRecorder.OutputFolder, traceOn: false, _ => { }).CancelAsync();
-            return;
-        }
-        var trace = _trace = new TraceRecorder(new SchtasksTraceTasks(), requests,
-            TraceRecorder.OutputFolder, _config.Verbose.Trace, text =>
+        var verbose = _verbose;
+        (_trace, _) = TraceRecorder.AtStart(new SchtasksTraceTasks(), Path.Combine(DataFolder, "verbose", "traces"),
+            TraceRecorder.OutputFolder, verbose is not null, _config.Verbose.Trace, text =>
             {
                 Log("trace: " + text);
-                verbose.Write("trace", text);
+                verbose?.Write("trace", text);
             });
-        _ = _config.Verbose.Trace ? trace.StartAsync() : trace.CancelAsync();
     }
 
     // Saves the trace for a trigger, with a thumbnail of the screen now from the screen part when it runs. Never waits

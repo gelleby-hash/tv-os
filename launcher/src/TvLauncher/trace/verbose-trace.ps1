@@ -14,7 +14,8 @@
 #         black, quiet-key or mark; stops the recording into
 #         trace-<yyyyMMdd-HHmmss>-<reason>.etl; then starts it again. With
 #         cancel instead (the launcher closing with Trace on, or starting with
-#         it off), cancels the recording and does not start it again.
+#         verbose logging on and Trace off), cancels the recording and does not
+#         start it again.
 # Each run answers in last-result.txt with one line: "recording",
 # "saved <file>" (with "; recording again failed: <why>" if the new start failed),
 # "cancelled", "nothing to cancel: <what wpr said>", or "failed: <why>".

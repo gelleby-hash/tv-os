@@ -75,6 +75,20 @@ public sealed class TraceRecorder
         _triggers = new TraceTriggers(traceOn);
     }
 
+    /// <summary>
+    /// The trace at the launcher's start. With verbose logging off: nothing at all, no recorder, no task run, nothing
+    /// written (owner, 2026-11-29). With it on: the recorder, which starts the recording with Trace on, and with Trace
+    /// off cancels one an earlier run left going (<see cref="CancelAsync"/>). <c>Begun</c> ends when that has been asked.
+    /// </summary>
+    public static (TraceRecorder? Recorder, Task Begun) AtStart(ITraceTasks tasks, string requestFolder, string outputFolder,
+        bool verboseOn, bool traceOn, Action<string> log, TimeProvider? time = null)
+    {
+        if (!verboseOn)
+            return (null, Task.CompletedTask);
+        var recorder = new TraceRecorder(tasks, requestFolder, outputFolder, traceOn, log, time);
+        return (recorder, traceOn ? recorder.StartAsync() : recorder.CancelAsync());
+    }
+
     /// <summary>Starts the recording (at the launcher's start). Nothing with the part off, or while a save runs.</summary>
     public Task StartAsync() => Task.Run(async () =>
     {
@@ -149,7 +163,8 @@ public sealed class TraceRecorder
 
     /// <summary>
     /// Ends the recording without saving it or starting it again: at the launcher's stop when Trace was on, and at the
-    /// start when it is off, since a recording an earlier run started goes on until it is cancelled. Asks the save task
+    /// start when verbose logging is on and Trace is off, since a recording an earlier run started goes on until it is
+    /// cancelled. Asks the save task
     /// with the request <see cref="CancelRequest"/> and returns once Windows has taken it, without waiting for the
     /// answer. Nothing when the administrators' folder is missing (the tasks were never set up) or the tasks are known
     /// to be missing; a task found missing now is not logged, as there is then nothing to cancel.

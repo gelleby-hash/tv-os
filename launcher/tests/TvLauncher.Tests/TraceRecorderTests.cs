@@ -304,6 +304,40 @@ public sealed class TraceRecorderTests : IDisposable
     }
 
     [Fact]
+    public async Task At_start_with_verbose_off_nothing_is_sent_or_written()
+    {
+        var (recorder, begun) = TraceRecorder.AtStart(_tasks, _requests, _output, verboseOn: false, traceOn: false, line => _log.Add(line), _time);
+        await begun;
+
+        Assert.Null(recorder);
+        Assert.Empty(_tasks.Runs);
+        Assert.False(Directory.Exists(Path.Combine(_dir, "verbose")));
+        Assert.Empty(Log());
+    }
+
+    [Fact]
+    public async Task At_start_with_verbose_on_and_Trace_off_a_leftover_recording_is_cancelled()
+    {
+        var (recorder, begun) = TraceRecorder.AtStart(_tasks, _requests, _output, verboseOn: true, traceOn: false, line => { lock (_log) _log.Add(line); }, _time);
+        await begun;
+
+        Assert.NotNull(recorder);
+        Assert.Equal([TraceRecorder.SaveTask], _tasks.Runs);
+        Assert.Equal([TraceRecorder.CancelRequest], _tasks.Requests);
+    }
+
+    [Fact]
+    public async Task At_start_with_Trace_on_the_recording_starts()
+    {
+        var (recorder, begun) = TraceRecorder.AtStart(_tasks, _requests, _output, verboseOn: true, traceOn: true, line => { lock (_log) _log.Add(line); }, _time);
+        await begun;
+
+        Assert.NotNull(recorder);
+        Assert.Equal([TraceRecorder.StartTask], _tasks.Runs);
+        Assert.Equal(["recording in memory"], Log());
+    }
+
+    [Fact]
     public void The_administrators_folder_is_under_ProgramData()
     {
         Assert.Equal(
