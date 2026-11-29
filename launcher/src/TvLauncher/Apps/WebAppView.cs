@@ -33,6 +33,7 @@ public sealed class WebAppView : IAppView
     private readonly Panel _host;
     private readonly Action<string> _log;
     private readonly ViewVerbose? _verbose;
+    private readonly PageReport? _report;
     private readonly Grid _root;
     private readonly WebView2 _webView;
     private readonly TextBlock _failure;
@@ -43,9 +44,10 @@ public sealed class WebAppView : IAppView
     // Counts navigations started and pages loaded, so a failure that waits can tell nothing new happened.
     private int _navigations;
 
-    private WebAppView(AppEntry entry, Panel host, Action<string> log, ViewVerbose? verbose)
+    private WebAppView(AppEntry entry, Panel host, Action<string> log, ViewVerbose? verbose, bool report)
     {
         _verbose = verbose;
+        _report = report ? new PageReport(verbose) : null;
         _entry = entry;
         _host = host;
         _log = log;
@@ -73,6 +75,15 @@ public sealed class WebAppView : IAppView
 
     public bool LoadFailed { get; private set; }
 
+    /// <summary>The page asked for PlayReady SL3000 or a Widevine HW_SECURE robustness (known only while the report script runs).</summary>
+    public bool AskedHardwareDrm => _report?.AskedHardwareDrm ?? false;
+
+    /// <summary>The last video tick's line text, or null before any.</summary>
+    public string? LastVideoTick => _report?.LastVideoTick;
+
+    /// <summary>A tick arrived within the last 2 s with paused false.</summary>
+    public bool VideoPlaying => _report?.VideoPlaying ?? false;
+
     public bool CanGoBack => IsAlive && _core is { } core && core.CanGoBack;
 
     public event Action? CloseRequested;
@@ -84,11 +95,11 @@ public sealed class WebAppView : IAppView
     /// WebView2 has not started within <see cref="StartTimeout"/>; on any failure the view is removed again.
     /// </summary>
     /// <param name="devPort">The remote debugging port this app opens under <paramref name="dev"/>; none otherwise.</param>
-    /// <param name="verbose">Receives the verbose lines tagged "page " or "messages "; null means no verbose handlers or DevTools subscriptions at all.</param>
+    /// <param name="verbose">Receives the verbose lines tagged "page ", "messages " or "video "; null means no verbose handlers or DevTools subscriptions at all.</param>
     /// <param name="boostGain">The starting gain of the volume boost, used only when the entry has a <c>BoostGain</c>.</param>
-    public static async Task<WebAppView> CreateAsync(AppEntry entry, Panel host, bool dev, int devPort, double boostGain, Action<string> log, Action<string>? verbose = null, bool verbosePages = true, bool verboseMessages = true)
+    public static async Task<WebAppView> CreateAsync(AppEntry entry, Panel host, bool dev, int devPort, double boostGain, Action<string> log, Action<string>? verbose = null, bool verbosePages = true, bool verboseMessages = true, bool verboseVideo = false, bool verboseScreen = false)
     {
-        var view = new WebAppView(entry, host, log, ViewVerbose.Create(verbose, verbosePages, verboseMessages));
+        var view = new WebAppView(entry, host, log, ViewVerbose.Create(verbose, verbosePages, verboseMessages, video: verboseVideo), verbosePages || verboseVideo || verboseScreen);
         var start = view.StartAsync(dev, devPort, boostGain);
         try
         {
@@ -134,6 +145,9 @@ public sealed class WebAppView : IAppView
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.FocusRing(ring));
         if (_entry.HidePlayReady)
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.HidePlayReady);
+        // After HidePlayReady, so it reports what the page asked for even when that is then refused.
+        if (_report is not null)
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.VerboseReport);
         if (_entry.ExitWhenEmpty is { } root)
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.ExitWhenEmpty(root));
         if (_entry.ArrowNav)
@@ -141,7 +155,7 @@ public sealed class WebAppView : IAppView
         if (_entry.PhoneMic)
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.PhoneMic);
         // ArrowNav asks for a real mouse move in a player that shows its controls only for one.
-        if (_entry.PhoneMic || _entry.ExitWhenEmpty is not null || _entry.ArrowNav || _verbose is { WantsMessages: true })
+        if (_entry.PhoneMic || _entry.ExitWhenEmpty is not null || _entry.ArrowNav || _report is not null || _verbose is { WantsMessages: true })
             core.WebMessageReceived += OnWebMessageReceived;
         if (_entry.BoostGain is not null)
             _boostScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.Boost(boostGain));
@@ -495,6 +509,9 @@ public sealed class WebAppView : IAppView
             _log($"view {Id}: reading a page message failed: {ex.Message}");
             return;
         }
+        // The script's own reports are logged as video and page lines, not as messages.
+        if (_report?.Handle(json) == true)
+            return;
         _verbose?.Message("in", json);
         if (IsPhoneMicStopped(json))
             PhoneMicStopped?.Invoke();

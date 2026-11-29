@@ -156,6 +156,36 @@ public sealed class PageScriptsTests
         Assert.DoesNotContain("video", script);
     }
 
+    [Theory]
+    [InlineData("com.microsoft.playready.recommendation.3000", "", true)]
+    [InlineData("com.microsoft.playready.recommendation", "", false)]
+    [InlineData("com.widevine.alpha", "HW_SECURE_ALL", true)]
+    [InlineData("com.widevine.alpha", "HW_SECURE_DECODE", true)]
+    [InlineData("com.widevine.alpha", "SW_SECURE_DECODE", false)]
+    [InlineData("com.widevine.alpha", "", false)]
+    public void AskedHardwareDrm_from_playready_3000_and_widevine_hw(string keySystem, string robustness, bool expected)
+    {
+        var report = new PageReport(null);
+        var strings = robustness.Length == 0 ? "[]" : "[\"" + robustness + "\"]";
+
+        report.Handle("{\"tvVerbose\":{\"kind\":\"drm\",\"keySystem\":\"" + keySystem + "\",\"robustness\":" + strings + "}}");
+
+        Assert.Equal(expected, report.AskedHardwareDrm);
+    }
+
+    [Fact]
+    public void VerboseReport_wraps_the_key_system_call_and_never_throws()
+    {
+        var script = PageScripts.VerboseReport;
+
+        // verbosevideo.test.cjs runs it against a fake page.
+        Assert.Contains("navigator.requestMediaKeySystemAccess", script);
+        Assert.Contains("original.apply(this, arguments)", script);
+        Assert.Contains("window.chrome", script);
+        Assert.DoesNotContain("pause(", script);
+        Assert.DoesNotContain("play(", script);
+    }
+
     [Fact]
     public void Boost_InvariantCulture()
     {

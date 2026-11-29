@@ -123,6 +123,79 @@ public sealed class WebAppViewTests
         Assert.Equal("page later", lines[21]);
     }
 
+    private static string Msg(string kind, string fields = "") =>
+        "{\"tvVerbose\":{\"kind\":\"" + kind + "\"" + fields + "}}";
+
+    [Fact]
+    public void A_fake_page_posting_100_reports_a_second_gives_20_lines_and_one_drop_line()
+    {
+        var lines = new List<string>();
+        var now = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
+        var verbose = ViewVerbose.Create(lines.Add, pages: true, messages: false, now: () => now)!;
+        var report = new PageReport(verbose, () => now);
+
+        for (var i = 0; i < 100; i++)
+            Assert.True(report.Handle(Msg("visibility", ",\"hidden\":" + (i % 2 == 0 ? "true" : "false"))));
+        now = now.AddSeconds(2);
+        report.Handle(Msg("fullscreen", ",\"on\":true"));
+
+        Assert.Equal(22, lines.Count);
+        Assert.Equal("page 80 lines dropped", lines[20]);
+        Assert.Equal("page fullscreen on", lines[21]);
+    }
+
+    [Fact]
+    public void Video_lines_are_tagged_video_and_need_the_video_flag()
+    {
+        var lines = new List<string>();
+        var on = ViewVerbose.Create(lines.Add, pages: false, messages: false, video: true)!;
+        new PageReport(on).Handle(Msg("video", ",\"event\":\"play\",\"index\":0,\"time\":12.3,\"w\":1920,\"h\":1080"));
+        Assert.Equal(["video play #0 1920x1080 at 12.3 s"], lines);
+
+        lines.Clear();
+        var off = ViewVerbose.Create(lines.Add, pages: true, messages: false)!;
+        var report = new PageReport(off);
+        report.Handle(Msg("video", ",\"event\":\"play\",\"index\":0"));
+        report.Handle(Msg("drm", ",\"keySystem\":\"com.widevine.alpha\",\"robustness\":[\"HW_SECURE_ALL\"]"));
+        Assert.Empty(lines);
+        Assert.True(report.AskedHardwareDrm, "tracked even without the video lines");
+    }
+
+    [Fact]
+    public void Ticks_set_LastVideoTick_and_VideoPlaying_with_a_two_second_window()
+    {
+        var now = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
+        var lines = new List<string>();
+        var report = new PageReport(ViewVerbose.Create(lines.Add, pages: false, messages: false, video: true, now: () => now), () => now);
+        Assert.Null(report.LastVideoTick);
+        Assert.False(report.VideoPlaying);
+
+        report.Handle(Msg("videoTick", ",\"index\":0,\"time\":5.5,\"paused\":false,\"ready\":4,\"w\":1920,\"h\":1080,\"shown\":300,\"dropped\":2,\"rate\":1,\"focus\":true"));
+
+        const string tick = "tick #0 at 5.5 s, paused false, ready 4, 1920x1080, shown 300, dropped 2, rate 1, focus true";
+        Assert.Equal(tick, report.LastVideoTick);
+        Assert.Equal(["video " + tick], lines);
+        Assert.True(report.VideoPlaying);
+        now = now.AddSeconds(1.9);
+        Assert.True(report.VideoPlaying);
+        now = now.AddSeconds(0.2);
+        Assert.False(report.VideoPlaying);
+
+        report.Handle(Msg("videoTick", ",\"index\":0,\"paused\":true"));
+        Assert.False(report.VideoPlaying, "a paused tick is not playing");
+    }
+
+    [Fact]
+    public void A_report_that_cannot_be_read_never_throws_and_other_messages_are_not_taken()
+    {
+        var report = new PageReport(null);
+        Assert.False(report.Handle("""{"type":"stopped"}"""));
+        Assert.True(report.Handle("""{"tvVerbose":"nope"}"""));
+        Assert.True(report.Handle("""{"tvVerbose":{"kind":"drm","keySystem":5,"robustness":7}}"""));
+        Assert.True(report.Handle("""{"tvVerbose":{"kind":"video","event":"<script>"}}"""));
+        Assert.True(report.Handle("""{"tvVerbose": {"""));
+    }
+
     [Fact]
     public void KeyEvent_SpaceDown_TypesASpace()
     {

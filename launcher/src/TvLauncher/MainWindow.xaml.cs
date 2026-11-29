@@ -413,7 +413,7 @@ public partial class MainWindow : Window
     {
         var gain = entry.BoostGain is { } boost && _state.BoostOn ? boost : 1;
         var index = _config.Apps.ToList().FindIndex(a => a.Id == entry.Id);
-        var view = await WebAppView.CreateAsync(entry, Root, _dev, DevPortBase + index, gain, Log, AppVerbose(entry.Id), _config.Verbose.Pages, _config.Verbose.Messages);
+        var view = await WebAppView.CreateAsync(entry, Root, _dev, DevPortBase + index, gain, Log, AppVerbose(entry.Id), _config.Verbose.Pages, _config.Verbose.Messages, _config.Verbose.Video, _config.Verbose.Screen);
         view.PhoneMicStopped += () => _mic?.OnPageStopped();
         return view;
     }
@@ -992,13 +992,13 @@ public partial class MainWindow : Window
     {
         var verbose = _verbose;
         var settings = _config.Verbose;
-        if (verbose is null || !(settings.Pages || settings.Messages))
+        if (verbose is null || !(settings.Pages || settings.Messages || settings.Video))
             return null;
         return line =>
         {
             var space = line.IndexOf(' ');
             var kind = line[..space];
-            if (kind == "page" ? settings.Pages : kind == "messages" && settings.Messages)
+            if (kind == "page" ? settings.Pages : kind == "messages" ? settings.Messages : kind == "video" && settings.Video)
                 verbose.Write(kind + " " + id, line[(space + 1)..]);
         };
     }

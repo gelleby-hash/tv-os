@@ -4,7 +4,7 @@ using TvLauncher.Diagnostics;
 namespace TvLauncher.Apps;
 
 /// <summary>
-/// What one app view writes to the verbose log. Each line reaches the sink tagged "page " or "messages ", so the
+/// What one app view writes to the verbose log. Each line reaches the sink tagged "page ", "messages " or "video ", so the
 /// owner of the sink can keep the two kinds apart; all lines share one <see cref="RateLimit"/>, and when lines were
 /// refused the next one is preceded by "N lines dropped". Never throws.
 /// </summary>
@@ -18,27 +18,31 @@ internal sealed class ViewVerbose
     private readonly Action<string> _sink;
     private readonly bool _pages;
     private readonly bool _messages;
+    private readonly bool _video;
     private readonly Func<string, string> _redact;
     private readonly Func<DateTime> _now;
     private readonly RateLimit _limit = new();
     private readonly object _gate = new();
 
-    private ViewVerbose(Action<string> sink, bool pages, bool messages, Func<DateTime> now, Func<string, string> redact)
+    private ViewVerbose(Action<string> sink, bool pages, bool messages, bool video, Func<DateTime> now, Func<string, string> redact)
     {
         _redact = redact;
         _sink = sink;
         _pages = pages;
         _messages = messages;
+        _video = video;
         _now = now;
     }
 
     /// <summary>Null when there is no sink or neither kind is wanted: the view then adds no handlers and no DevTools subscriptions.</summary>
-    public static ViewVerbose? Create(Action<string>? sink, bool pages = true, bool messages = true, Func<DateTime>? now = null, Func<string, string>? redact = null) =>
-        sink is null || !(pages || messages) ? null : new ViewVerbose(sink, pages, messages, now ?? (() => DateTime.UtcNow), redact ?? (json => LogRedact.Message(json)));
+    public static ViewVerbose? Create(Action<string>? sink, bool pages = true, bool messages = true, Func<DateTime>? now = null, Func<string, string>? redact = null, bool video = false) =>
+        sink is null || !(pages || messages || video) ? null : new ViewVerbose(sink, pages, messages, video, now ?? (() => DateTime.UtcNow), redact ?? (json => LogRedact.Message(json)));
 
     public bool WantsPages => _pages;
 
     public bool WantsMessages => _messages;
+
+    public bool WantsVideo => _video;
 
     public static string NavigationStarted(string uri) => "navigation started " + LogRedact.Address(uri);
 
@@ -58,6 +62,13 @@ internal sealed class ViewVerbose
     {
         if (_pages)
             Emit("page ", () => text);
+    }
+
+    /// <summary>A line about the page's videos or the DRM it asked for.</summary>
+    public void Video(string text)
+    {
+        if (_video)
+            Emit("video ", () => text);
     }
 
     /// <summary>A message to or from the page; <paramref name="direction"/> is "in" or "out".</summary>

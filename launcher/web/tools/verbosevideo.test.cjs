@@ -1,0 +1,193 @@
+// Runs PageScripts.VerboseReport (read from the C# file, so there is one copy) against a fake page: a fake document
+// and window that record their listeners, a fake navigator.requestMediaKeySystemAccess, fake timers and a fake
+// chrome.webview. The script reports videos, visibility, fullscreen, focus and the DRM the page asks for.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'TvLauncher', 'Apps', 'PageScripts.cs'), 'utf8');
+const script = (() => {
+  const m = source.match(/VerboseReport = """\r?\n([\s\S]*?)\r?\n\s*""";/);
+  assert.ok(m, 'VerboseReport raw string found in PageScripts.cs');
+  return m[1];
+})();
+
+function fakeVideo(over = {}) {
+  return {
+    tagName: 'VIDEO', paused: false, ended: false, currentTime: 12.34, videoWidth: 1920, videoHeight: 1080,
+    readyState: 4, playbackRate: 1, isConnected: true,
+    getVideoPlaybackQuality() { return { totalVideoFrames: 300, droppedVideoFrames: 2 }; },
+    ...over
+  };
+}
+
+function fakePage({ webview = true, post } = {}) {
+  const posted = [];
+  const docListeners = [];
+  const winListeners = [];
+  const timers = [];
+  const mediaCalls = [];
+  const warnings = [];
+  const doc = {
+    visibilityState: 'visible', fullscreenElement: null,
+    hasFocus: () => true,
+    addEventListener(type, fn, capture) { docListeners.push({ type, fn, capture }); }
+  };
+  const nav = {
+    requestMediaKeySystemAccess(keySystem, configs) { mediaCalls.push({ self: this, args: [...arguments] }); return 'access'; }
+  };
+  const originalNav = nav.requestMediaKeySystemAccess;
+  const ctx = vm.createContext({
+    document: doc, navigator: nav, console: { warn: (...a) => warnings.push(a) },
+    setInterval: (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t; },
+    clearInterval: (t) => { if (t) t.cleared = true; }
+  });
+  ctx.window = ctx;
+  ctx.addEventListener = (type, fn, capture) => winListeners.push({ type, fn, capture });
+  if (webview) ctx.chrome = { webview: { postMessage: post || ((m) => posted.push(JSON.parse(JSON.stringify(m)))) } };
+  const run = () => vm.runInContext(script, ctx, { filename: 'VerboseReport' });
+  const fire = (type, target) => docListeners.filter(l => l.type === type).forEach(l => l.fn({ type, target }));
+  const live = () => timers.filter(t => !t.cleared);
+  return { ctx, doc, nav, originalNav, posted, docListeners, winListeners, timers, mediaCalls, warnings, run, fire, live };
+}
+
+test('posts_play_at_once', () => {
+  const f = fakePage();
+  f.run();
+  const v = fakeVideo();
+  f.fire('play', v);
+  assert.equal(f.posted.length, 1);
+  assert.deepEqual(f.posted[0], { tvVerbose: { kind: 'video', event: 'play', index: 0, time: 12.3, w: 1920, h: 1080 } });
+  f.fire('pause', v);
+  assert.equal(f.posted[1].tvVerbose.event, 'pause');
+  assert.equal(f.posted[1].tvVerbose.index, 0, 'the same video keeps its index');
+  f.fire('waiting', fakeVideo());
+  assert.equal(f.posted[2].tvVerbose.index, 1, 'another video gets the next index');
+  assert.ok(f.docListeners.filter(l => l.type === 'play').every(l => l.capture === true), 'media events do not bubble: captured');
+  for (const e of ['play', 'pause', 'playing', 'waiting', 'stalled', 'error', 'resize', 'emptied', 'ended'])
+    assert.ok(f.docListeners.some(l => l.type === e), e + ' is listened for');
+});
+
+test('ticks_once_a_second_while_playing_only', () => {
+  const f = fakePage();
+  f.run();
+  assert.equal(f.timers.length, 0, 'no timer before any video plays');
+  const v = fakeVideo();
+  f.fire('play', v);
+  f.fire('playing', v);
+  assert.equal(f.live().length, 1, 'one timer however many events');
+  assert.equal(f.live()[0].ms, 1000);
+  f.posted.length = 0;
+  f.live()[0].fn();
+  assert.equal(f.posted.length, 1, 'one message a tick');
+  assert.deepEqual(f.posted[0].tvVerbose, {
+    kind: 'videoTick', index: 0, time: 12.3, paused: false, ready: 4, w: 1920, h: 1080, shown: 300, dropped: 2, rate: 1, focus: true
+  });
+  v.paused = true;
+  f.posted.length = 0;
+  f.live()[0].fn();
+  assert.equal(f.posted.length, 0, 'a paused video is not reported');
+  assert.equal(f.live().length, 0, 'the timer stops when nothing plays');
+  f.fire('play', v);
+  assert.equal(f.live().length, 1, 'and starts again on the next play');
+});
+
+test('reports_dropped_frames_from_getVideoPlaybackQuality', () => {
+  const f = fakePage();
+  f.run();
+  const v = fakeVideo({ getVideoPlaybackQuality() { return { totalVideoFrames: 1234, droppedVideoFrames: 17 }; } });
+  f.fire('playing', v);
+  f.posted.length = 0;
+  f.live()[0].fn();
+  assert.equal(f.posted[0].tvVerbose.shown, 1234);
+  assert.equal(f.posted[0].tvVerbose.dropped, 17);
+  const none = fakeVideo({ getVideoPlaybackQuality: undefined });
+  const g = fakePage();
+  g.run();
+  g.fire('playing', none);
+  g.posted.length = 0;
+  g.live()[0].fn();
+  assert.equal(g.posted[0].tvVerbose.shown, null);
+  assert.equal(g.posted[0].tvVerbose.dropped, null);
+});
+
+test('reports_drm_key_system_and_robustness_only', () => {
+  const f = fakePage();
+  f.run();
+  const configs = [{
+    initDataTypes: ['cenc'], label: 'secret-label',
+    videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1"', robustness: 'HW_SECURE_ALL' }, { contentType: 'video/mp4', robustness: 'SW_SECURE_DECODE' }],
+    audioCapabilities: [{ contentType: 'audio/mp4', robustness: 'HW_SECURE_ALL' }]
+  }];
+  const result = f.nav.requestMediaKeySystemAccess('com.widevine.alpha', configs);
+  assert.equal(result, 'access', 'the answer is the original one');
+  assert.equal(f.mediaCalls.length, 1);
+  assert.equal(f.mediaCalls[0].args[0], 'com.widevine.alpha');
+  assert.equal(f.mediaCalls[0].args[1], configs, 'the configurations pass through unchanged');
+  assert.equal(f.mediaCalls[0].self, f.nav, 'called on navigator');
+  assert.deepEqual(f.posted, [{ tvVerbose: { kind: 'drm', keySystem: 'com.widevine.alpha', robustness: ['HW_SECURE_ALL', 'SW_SECURE_DECODE'] } }]);
+  assert.ok(!JSON.stringify(f.posted).includes('secret-label'));
+  assert.ok(!JSON.stringify(f.posted).includes('codecs'));
+});
+
+test('a refused or failing original answer is not changed', () => {
+  const f = fakePage();
+  f.nav.requestMediaKeySystemAccess = function () { throw new Error('no'); };
+  f.run();
+  assert.throws(() => f.nav.requestMediaKeySystemAccess('x', []), /no/);
+  assert.equal(f.posted.length, 1, 'the ask was still reported');
+});
+
+test('reports page visibility, fullscreen and focus', () => {
+  const f = fakePage();
+  f.run();
+  f.doc.visibilityState = 'hidden';
+  f.fire('visibilitychange');
+  f.doc.fullscreenElement = {};
+  f.fire('fullscreenchange');
+  f.winListeners.filter(l => l.type === 'blur').forEach(l => l.fn());
+  f.winListeners.filter(l => l.type === 'focus').forEach(l => l.fn());
+  assert.deepEqual(f.posted.map(p => p.tvVerbose), [
+    { kind: 'visibility', hidden: true },
+    { kind: 'fullscreen', on: true },
+    { kind: 'focus', focused: false },
+    { kind: 'focus', focused: true }
+  ]);
+});
+
+test('does_nothing_without_webview', () => {
+  const f = fakePage({ webview: false });
+  f.run();
+  assert.equal(f.docListeners.length, 0);
+  assert.equal(f.winListeners.length, 0);
+  assert.equal(f.nav.requestMediaKeySystemAccess, f.originalNav, 'navigator untouched');
+  assert.deepEqual(f.warnings, []);
+});
+
+test('runs_once_in_a_frame', () => {
+  const f = fakePage();
+  f.run();
+  const count = f.docListeners.length;
+  f.run();
+  assert.equal(f.docListeners.length, count, 'a second run adds no listeners');
+  f.nav.requestMediaKeySystemAccess('a', []);
+  assert.equal(f.posted.length, 1, 'and no second report');
+});
+
+test('survives_a_video_that_throws', () => {
+  const f = fakePage({ post: () => { throw new Error('closed'); } });
+  assert.doesNotThrow(() => f.run());
+  const bad = fakeVideo();
+  Object.defineProperty(bad, 'currentTime', { get() { throw new Error('boom'); } });
+  assert.doesNotThrow(() => f.fire('play', bad), 'a throwing getter in an event');
+  const worse = fakeVideo({ getVideoPlaybackQuality() { throw new Error('quality'); } });
+  assert.doesNotThrow(() => f.fire('playing', worse));
+  for (const t of f.live()) assert.doesNotThrow(() => t.fn(), 'a tick with a failing video and a failing post');
+  assert.doesNotThrow(() => f.nav.requestMediaKeySystemAccess('a', null), 'odd configurations');
+  assert.equal(f.mediaCalls.length, 1, 'the page call still went through');
+  assert.doesNotThrow(() => f.fire('play', null));
+  assert.doesNotThrow(() => f.fire('play', { tagName: 'DIV' }));
+});

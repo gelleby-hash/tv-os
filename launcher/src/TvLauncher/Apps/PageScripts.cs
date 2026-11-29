@@ -159,6 +159,104 @@ internal static class PageScripts
         })();
         """;
 
+    // Runs in every frame of an app view when Verbose.Video, Pages or Screen is on, after HidePlayReady so that it
+    // reports what the page asked for even when HidePlayReady then refuses it. Posts {tvVerbose:{kind,...}} to the
+    // launcher: video events at once, one videoTick a second while any video plays (the timer stops when none does),
+    // visibility, fullscreen, focus, and the key system with the robustness strings of each
+    // navigator.requestMediaKeySystemAccess call, which is passed through unchanged. Nothing else of the page's
+    // calls is sent. Does nothing without chrome.webview, runs once a frame, and never throws into the page.
+    public const string VerboseReport = """
+        (() => {
+          try {
+            const webview = window.chrome && window.chrome.webview;
+            if (!webview || typeof webview.postMessage !== 'function') return;
+            const mark = Symbol.for('tvVerbose.report');
+            if (window[mark]) return;
+            window[mark] = true;
+
+            const post = (kind, fields) => {
+              try { webview.postMessage({ tvVerbose: Object.assign({ kind: kind }, fields) }); } catch (err) { }
+            };
+            const num = (x, scale) => (typeof x === 'number' && isFinite(x)) ? Math.round(x * scale) / scale : null;
+
+            let next = 0;
+            const ids = new WeakMap();
+            const live = new Set();
+            const idOf = (v) => { let i = ids.get(v); if (i === undefined) { i = next++; ids.set(v, i); } return i; };
+            let timer = null;
+
+            const tick = () => {
+              try {
+                live.forEach((v) => { if (v.isConnected === false) live.delete(v); });
+                let playing = false;
+                live.forEach((v) => { try { if (!v.paused && !v.ended) playing = true; } catch (err) { } });
+                if (!playing) { clearInterval(timer); timer = null; return; }
+                live.forEach((v) => {
+                  try {
+                    let shown = null, dropped = null;
+                    try {
+                      const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null;
+                      if (q) { shown = num(q.totalVideoFrames, 1); dropped = num(q.droppedVideoFrames, 1); }
+                    } catch (err) { }
+                    post('videoTick', {
+                      index: idOf(v), time: num(v.currentTime, 10), paused: !!v.paused, ready: num(v.readyState, 1),
+                      w: num(v.videoWidth, 1), h: num(v.videoHeight, 1), shown: shown, dropped: dropped,
+                      rate: num(v.playbackRate, 100), focus: !!document.hasFocus()
+                    });
+                  } catch (err) { }
+                });
+              } catch (err) { }
+            };
+
+            const onMedia = (e) => {
+              try {
+                const v = e && e.target;
+                if (!v || v.tagName !== 'VIDEO') return;
+                live.add(v);
+                const fields = { event: e.type, index: idOf(v), time: num(v.currentTime, 10), w: num(v.videoWidth, 1), h: num(v.videoHeight, 1) };
+                if (e.type === 'error') fields.code = num(v.error && v.error.code, 1);
+                post('video', fields);
+                if ((e.type === 'play' || e.type === 'playing') && timer === null) timer = setInterval(tick, 1000);
+              } catch (err) { }
+            };
+            ['play', 'pause', 'playing', 'waiting', 'stalled', 'error', 'resize', 'emptied', 'ended']
+              .forEach((name) => document.addEventListener(name, onMedia, true));
+
+            document.addEventListener('visibilitychange', () => {
+              try { post('visibility', { hidden: document.visibilityState === 'hidden' }); } catch (err) { }
+            });
+            document.addEventListener('fullscreenchange', () => {
+              try { post('fullscreen', { on: !!document.fullscreenElement }); } catch (err) { }
+            });
+            window.addEventListener('focus', () => post('focus', { focused: true }));
+            window.addEventListener('blur', () => post('focus', { focused: false }));
+
+            const original = navigator.requestMediaKeySystemAccess;
+            if (typeof original === 'function') {
+              navigator.requestMediaKeySystemAccess = function (keySystem, configs) {
+                try {
+                  const robustness = [];
+                  if (Array.isArray(configs)) {
+                    for (const config of configs) {
+                      for (const list of [config && config.videoCapabilities, config && config.audioCapabilities]) {
+                        if (!Array.isArray(list)) continue;
+                        for (const capability of list) {
+                          const r = capability && capability.robustness;
+                          if (typeof r === 'string' && r && robustness.length < 8 && robustness.indexOf(r.slice(0, 64)) < 0)
+                            robustness.push(r.slice(0, 64));
+                        }
+                      }
+                    }
+                  }
+                  post('drm', { keySystem: String(keySystem).slice(0, 80), robustness: robustness });
+                } catch (err) { }
+                return original.apply(this, arguments);
+              };
+            }
+          } catch (err) { }
+        })();
+        """;
+
     // Runs in every page of an app with HideElements or FocusRing, before the page's own scripts, and adds one style
     // for what the selector matches, as a userscript would. HideElements never shows it: Prime Video's cookie notice is
     // pinned to the bottom of the screen over a long page, so the remote's arrows go from tile to tile and never reach
