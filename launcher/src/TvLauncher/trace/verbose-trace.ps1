@@ -114,16 +114,17 @@ if (-not $folder -or -not $folder.PSIsContainer -or ($folder.Attributes -band [I
     Write-Host ("Not answering: {0} is missing or is a link." -f $Output)
     exit 1
 }
-# wpr's temporary files go to the administrators' folder too, never to the user's TEMP.
-if (-not [IO.Directory]::Exists($Temp)) { [IO.Directory]::CreateDirectory($Temp) | Out-Null }
-if ([IO.File]::GetAttributes($Temp) -band [IO.FileAttributes]::ReparsePoint) {
-    Write-Result ("failed: {0} is a link" -f $Temp)
-    exit 1
-}
-$env:TEMP = $Temp
-$env:TMP = $Temp
-
 try {
+    # wpr's temporary files go to the administrators' folder too, never to the user's TEMP. The setup script makes
+    # it; if it is gone it is made again with the folder's own permissions, as the setup script would.
+    if (-not [IO.Directory]::Exists($Temp)) { [IO.Directory]::CreateDirectory($Temp, [IO.Directory]::GetAccessControl($Output)) | Out-Null }
+    if ([IO.File]::GetAttributes($Temp) -band [IO.FileAttributes]::ReparsePoint) {
+        Write-Result ("failed: {0} is a link" -f $Temp)
+        exit 1
+    }
+    $env:TEMP = $Temp
+    $env:TMP = $Temp
+
     if ($Start) {
         $why = Start-Recording
         if ($why) { Write-Result "failed: $why"; exit 1 }

@@ -27,7 +27,13 @@
 # administrators: owner Administrators, not inheriting, SYSTEM and Administrators
 # full control, and 'Mini pc' only listing it and its folders and reading and
 # deleting its files (the launcher reads the answer and deletes old traces).
-# 'Mini pc' can create nothing there. C:\ProgramData itself is only checked: if it
+# 'Mini pc' can create nothing there. Both folders are made with those
+# permissions from their first moment. A TvLauncherTraces or tmp that is there
+# already is taken as it is only when owned by Administrators or SYSTEM with
+# exactly those permissions; anything else (for example one 'Mini pc' made, since
+# Users may make folders in C:\ProgramData and an owner can always change the
+# permissions) stops the script before it changes anything, and is never set
+# again. C:\ProgramData itself is only checked: if it
 # is owned by anyone but SYSTEM, Administrators or TrustedInstaller, or anyone
 # else may delete it or what is in it, or change its permissions or owner, this
 # script stops and changes nothing. Windows lets Users create files and folders
@@ -44,8 +50,8 @@
 #          changes nothing.
 # -Undo    removes the two tasks; the traces folder and the traces in it stay.
 # Re-running is safe: a task or folder that is already as described is left
-# alone, and one that differs is set again. Each is read back from Windows after
-# it is made.
+# alone; a task that differs is set again, a folder that differs is refused (see
+# above). Each is read back from Windows after it is made.
 #
 # Tested against a simulated Task Scheduler with test-minipc-verbose-trace.ps1.
 
@@ -138,13 +144,19 @@ function New-TracesAcl {
     $acl
 }
 
-# Owner, protection and every rule by SID, as one text to compare.
-function Get-AclSummary($Acl) {
+# Protection and every rule by SID, as one text to compare (the owner is checked on its own).
+function Get-RulesSummary($Acl) {
     $rules = @($Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object {
         '{0} {1} {2} ({3}; {4}){5}' -f $_.IdentityReference.Value, $_.AccessControlType, $_.FileSystemRights, $_.InheritanceFlags,
             $_.PropagationFlags, $(if ($_.IsInherited) { ' inherited' } else { '' })
     } | Sort-Object)
-    'owner {0}, protected {1}: {2}' -f $Acl.GetOwner([Security.Principal.SecurityIdentifier]).Value, $Acl.AreAccessRulesProtected, ($rules -join ', ')
+    'protected {0}: {1}' -f $Acl.AreAccessRulesProtected, ($rules -join ', ')
+}
+
+# Makes the folder with its permissions from its first moment, so there is no time in which anyone else may write
+# in it. A folder that is there already (someone made it first) is left as it was; the check after this finds it.
+function New-AdminFolder([string]$Path, $Acl) {
+    [IO.Directory]::CreateDirectory($Path, $Acl) | Out-Null
 }
 
 function Get-SidName([string]$Sid) {
@@ -195,54 +207,60 @@ Write-Host ("Only administrators can remove or replace what is in {0}; good." -f
 
 # ---- the traces folder and its tmp folder ----
 
-$wanted = New-TracesAcl
-$wantedText = Get-AclSummary $wanted
-$folder = Get-Item -LiteralPath $Traces -Force -ErrorAction SilentlyContinue
-if ($folder -and ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    Write-Host ("{0} is a link (a junction or a symbolic link). Remove it and run this again. Nothing was changed." -f $Traces)
-    exit 1
-}
-$folderRight = $folder -and (Get-AclSummary (Get-Acl -LiteralPath $Traces)) -eq $wantedText
-# A folder made by someone else may hold links to other files, which new permissions would reach through.
-if ($folder -and -not $folderRight -and @(Get-ChildItem -LiteralPath $Traces -Force).Count -gt 0) {
-    Write-Host ("{0} exists with other permissions and is not empty. Look at what is in it, remove the folder and run this again. Nothing was changed." -f $Traces)
-    exit 1
-}
-if ($folderRight) {
-    Write-Host ("The folder {0} is already set up; unchanged." -f $Traces)
-} else {
-    $changes++
-    $verb = if ($WhatIf) { 'Would' } else { 'Going to' }
-    Write-Host ("{0} {1} the folder {2}:" -f $verb, $(if ($folder) { 'set the permissions of' } else { 'create' }), $Traces)
-    Write-Host '  owner Administrators, not inheriting; SYSTEM and Administrators full control;'
-    Write-Host ("  '{0}' lists it and its folders and reads and deletes its files, nothing more" -f $FamilyUser)
-    if (-not $WhatIf) {
-        if (-not $folder) { New-Item -ItemType Directory -Path $Traces -Force | Out-Null }
-        Set-Acl -LiteralPath $Traces -AclObject $wanted
-        # Read it back from Windows: trust the stored permissions, not the success of the call.
-        $stored = Get-AclSummary (Get-Acl -LiteralPath $Traces)
-        if ($stored -ne $wantedText) { throw ("The folder {0} was set up but Windows stores other permissions: {1}" -f $Traces, $stored) }
-        Write-Host ("  stored: {0}" -f $stored)
-    }
+# Users may make folders in C:\ProgramData, and whoever makes one owns it and may always change its permissions, so
+# a folder this script did not make is never taken over, whatever its permissions say now (it may also hold things
+# its owner put there). Only a folder owned by Administrators or SYSTEM with exactly the permissions below is taken
+# as it is; anything else stops the script before it changes anything. tmp, for wpr's temporary files so they never
+# go to the user's TEMP, gets the same permissions, set when it is made rather than inherited.
+$wantedRules = Get-RulesSummary (New-TracesAcl)
+$Tmp = Join-Path $Traces 'tmp'
+
+# Why a folder that is there is not one this script made, or nothing when it is.
+function Get-FolderProblem([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return 'it is not there' }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'it is a link (a junction or a symbolic link)' }
+    if (-not $item.PSIsContainer) { return 'it is a file' }
+    try { $acl = Get-Acl -LiteralPath $Path } catch { return 'its permissions cannot be read' }
+    $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($owner -notin $AdminsSid, $SystemSid) { return ('it is owned by {0}' -f (Get-SidName $owner)) }
+    $rules = Get-RulesSummary $acl
+    if ($rules -ne $wantedRules) { return ('its permissions are {0}' -f $rules) }
+    $null
 }
 
-# wpr's temporary files, so they never go to the user's TEMP. It takes the traces folder's permissions.
-$Tmp = Join-Path $Traces 'tmp'
-$tmpItem = Get-Item -LiteralPath $Tmp -Force -ErrorAction SilentlyContinue
-if ($tmpItem -and ($tmpItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    Write-Host ("{0} is a link (a junction or a symbolic link). Remove it and run this again." -f $Tmp)
-    exit 1
-}
-if ($tmpItem) {
-    Write-Host ("The folder {0} is already there; unchanged." -f $Tmp)
-} else {
-    $changes++
-    if ($WhatIf) {
-        Write-Host ("Would create the folder {0} for wpr's temporary files, with the traces folder's permissions." -f $Tmp)
-    } else {
-        Write-Host ("Creating the folder {0} for wpr's temporary files, with the traces folder's permissions." -f $Tmp)
-        New-Item -ItemType Directory -Path $Tmp -Force | Out-Null
+# Checked, both, before anything is made.
+$missing = @()
+foreach ($path in $Traces, $Tmp) {
+    if (-not (Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue)) { $missing += $path; continue }
+    $problem = Get-FolderProblem $path
+    if ($problem) {
+        Write-Host ("{0} is already there and is not one this script made: {1}." -f $path, $problem)
+        Write-Host '  Its owner could change its permissions whatever they are now, so it is not taken over.'
+        Write-Host '  Look at what is in it, remove it and run this again. Nothing was changed.'
+        exit 1
     }
+    Write-Host ("The folder {0} is already set up; unchanged." -f $path)
+}
+
+foreach ($path in $missing) {
+    $changes++
+    $what = if ($path -eq $Tmp) { "the folder $path for wpr's temporary files" } else { "the folder $path" }
+    Write-Host ("{0} {1}:" -f $(if ($WhatIf) { 'Would create' } else { 'Creating' }), $what)
+    Write-Host '  owner Administrators, not inheriting; SYSTEM and Administrators full control;'
+    Write-Host ("  '{0}' lists it and its folders and reads and deletes its files, nothing more" -f $FamilyUser)
+    if ($WhatIf) { continue }
+    New-AdminFolder $path (New-TracesAcl)
+    # Read it back from Windows: trust the stored folder, not the success of the call. Someone may have made it
+    # between the check above and the making, which leaves theirs as it was.
+    $problem = Get-FolderProblem $path
+    if ($problem) {
+        Write-Host ("{0} was not made as described: {1}." -f $path, $problem)
+        Write-Host '  Someone else may have made it first. Look at what is in it, remove it and run this again.'
+        exit 1
+    }
+    $stored = Get-Acl -LiteralPath $path
+    Write-Host ("  stored: owner {0}, {1}" -f $stored.GetOwner([Security.Principal.SecurityIdentifier]).Value, (Get-RulesSummary $stored))
 }
 
 # ---- the tasks ----

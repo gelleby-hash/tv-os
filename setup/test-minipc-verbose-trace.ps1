@@ -27,6 +27,9 @@ $Tmp = 'C:\ProgramData\TvLauncherTraces\tmp'
 # control, the user listing it and its folders (ReadAndExecute, container inherit) and reading and deleting files
 # (inherit only).
 $AclParts = @('O:BA', 'D:P', '(A;OICI;FA;;;SY)', '(A;OICI;FA;;;BA)', "(A;CI;0x1200a9;;;$Sid)", "(A;OIIO;0x130089;;;$Sid)")
+# tmp is made with the same permissions, set when it is made rather than inherited.
+$AdminFolderSddl = $AclParts -join ''
+$NotMine = 'is already there and is not one this script made'
 $ParentFine = "Only administrators can remove or replace what is in $Parent; good."
 $ParentRefused = "$Parent lets others than administrators remove or replace what is in it"
 # Never checked or touched: the launcher's own folder, where launcher.json lives.
@@ -45,57 +48,78 @@ $Scenarios = [ordered]@{
                              Must = @($ParentFine, "Would create the folder $Traces", "Would create the task 'TvLauncherTraceStart'", "Would create the task 'TvLauncherTraceSave'",
                                       "runs $PowerShellExe $StartArgs", "runs $PowerShellExe $SaveArgs",
                                       "Would create the folder $Tmp", 'highest privileges', 'Nothing was changed', '4 item(s) would change')
-                             MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl', '[fake] New-Item', 'DONE', $LauncherFolder) }
+                             MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl', '[fake] New-Item', '[fake] New-AdminFolder', 'DONE', $LauncherFolder) }
     'creates'           = @{ Exit = 0
-                             Must = @($ParentFine, "[fake] New-Item $Traces", "[fake] Set-Acl $Traces") + $AclParts + @(
-                                      "[fake] New-Item $Tmp",
+                             Must = @($ParentFine, "[fake] New-AdminFolder ${Traces}: $AdminFolderSddl", "[fake] New-AdminFolder ${Tmp}: $AdminFolderSddl",
                                       "[fake] Register-ScheduledTask TvLauncherTraceStart: $PowerShellExe $StartArgs; Mini pc, S4U, Highest; 0 triggers",
                                       "[fake] Register-ScheduledTask TvLauncherTraceSave: $PowerShellExe $SaveArgs; Mini pc, S4U, Highest; 0 triggers",
                                       'stored:', '4 item(s) changed', 'DONE')
-                             MustNot = @('[fake] Unregister', 'Warning', $LauncherFolder)
-                             Count = @{ '[fake] Register-ScheduledTask' = 2; '[fake] Set-Acl' = 1; '[fake] New-Item' = 2 }
-                             Order = '(?s)Set-Acl.*New-Item .*\\tmp.*TvLauncherTraceStart.*TvLauncherTraceSave' }
+                             MustNot = @('[fake] Unregister', '[fake] New-Item', '[fake] Set-Acl', 'Warning', $LauncherFolder)
+                             Count = @{ '[fake] Register-ScheduledTask' = 2; '[fake] New-AdminFolder' = 2; 'stored:' = 4 }
+                             Order = '(?s)New-AdminFolder C:\\ProgramData\\TvLauncherTraces:.*New-AdminFolder .*\\tmp:.*TvLauncherTraceStart.*TvLauncherTraceSave' }
     # Windows' own C:\ProgramData rules (icacls on the dev PC, 2026-11-29): Users may create files and folders in it,
     # BUILTIN\Users:(CI)(WD,AD,WEA,WA), and CREATOR OWNER has full control of what each creates. Allowed.
     'parent-windows-default' = @{ Exit = 0
-                             Must = @($ParentFine, "[fake] Set-Acl $Traces", 'DONE')
+                             Must = @($ParentFine, "[fake] New-AdminFolder $Traces", 'DONE')
                              MustNot = @($ParentRefused, 'CREATOR OWNER') }
     'parent-users-delete-child' = @{ Exit = 1
                              Must = @($ParentRefused, 'BUILTIN\Users (S-1-5-32-545) may DeleteSubdirectoriesAndFiles', 'owner''s call', 'Nothing was changed')
-                             MustNot = @('[fake] Set-Acl', '[fake] New-Item', '[fake] Register', 'DONE') }
+                             MustNot = @('[fake] Set-Acl', '[fake] New-AdminFolder', '[fake] Register', 'DONE') }
     'parent-user-deletes' = @{ Exit = 1
                              Must = @($ParentRefused, "$Sid may Delete", 'Nothing was changed')
-                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
+                             MustNot = @('[fake] Set-Acl', '[fake] New-AdminFolder', '[fake] Register', 'DONE') }
     'parent-user-changes-permissions' = @{ Exit = 1
                              Must = @($ParentRefused, "$Sid may ChangePermissions, TakeOwnership", 'Nothing was changed')
-                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
+                             MustNot = @('[fake] Set-Acl', '[fake] New-AdminFolder', '[fake] Register', 'DONE') }
     'parent-owned-by-user' = @{ Exit = 1
                              Must = @("owned by $Sid", 'Nothing was changed')
-                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
+                             MustNot = @('[fake] Set-Acl', '[fake] New-AdminFolder', '[fake] Register', 'DONE') }
     'parent-is-link'    = @{ Exit = 1
                              Must = @('it is a link', 'Nothing was changed')
-                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
+                             MustNot = @('[fake] Set-Acl', '[fake] New-AdminFolder', '[fake] Register', 'DONE') }
     'parent-missing'    = @{ Exit = 1
                              Must = @('it is not there', 'Nothing was changed')
-                             MustNot = @('[fake] Set-Acl', '[fake] New-Item', '[fake] Register', 'DONE') }
+                             MustNot = @('[fake] Set-Acl', '[fake] New-AdminFolder', '[fake] Register', 'DONE') }
     'second-run'        = @{ Exit = 0
-                             Must = @("The folder $Traces is already set up; unchanged.", "The folder $Tmp is already there; unchanged.",
+                             Must = @("The folder $Traces is already set up; unchanged.", "The folder $Tmp is already set up; unchanged.",
                                       "The task 'TvLauncherTraceStart' is already set up; unchanged.",
                                       "The task 'TvLauncherTraceSave' is already set up; unchanged.", '0 item(s) changed', 'DONE')
-                             MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl', '[fake] New-Item') }
+                             MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl', '[fake] New-Item', '[fake] New-AdminFolder') }
+    # Both folders there as this script makes them, the tasks not yet: the folders are taken as they are.
+    'folders-already-right' = @{ Exit = 0
+                             Must = @("The folder $Traces is already set up; unchanged.", "The folder $Tmp is already set up; unchanged.",
+                                      "Going to create the task 'TvLauncherTraceStart'", '2 item(s) changed', 'DONE')
+                             MustNot = @('[fake] Set-Acl', '[fake] New-Item', '[fake] New-AdminFolder', $NotMine) }
     'replaces-one'      = @{ Exit = 0
                              Must = @("Going to replace the task 'TvLauncherTraceSave' (runs ", "The task 'TvLauncherTraceStart' is already set up; unchanged", '3 item(s) changed', 'DONE')
                              MustNot = @('[fake] Unregister')
                              Count = @{ '[fake] Register-ScheduledTask TvLauncherTraceSave' = 1; '[fake] Register-ScheduledTask' = 1 } }
-    'folder-other-acl'  = @{ Exit = 0
-                             Must = @("Going to set the permissions of the folder $Traces", "[fake] Set-Acl $Traces") + $AclParts + @("[fake] New-Item $Tmp", 'DONE')
-                             Count = @{ '[fake] Set-Acl' = 1; '[fake] New-Item' = 1 } }
+    # Owned by Administrators but with other permissions: refused, never set again.
+    'folder-other-acl'  = @{ Exit = 1
+                             Must = @("$Traces $NotMine", 'its permissions are protected False', 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] New-AdminFolder', '[fake] Register', 'DONE') }
+    # Made by the user before setup ran (Users may create folders in C:\ProgramData), empty: refused all the same.
+    'folder-owned-by-user' = @{ Exit = 1
+                             Must = @("$Traces $NotMine", "it is owned by $Sid", 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] New-AdminFolder', '[fake] Register', 'DONE') }
     'folder-not-empty'  = @{ Exit = 1
-                             Must = @('exists with other permissions and is not empty', 'Nothing was changed')
-                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
+                             Must = @("$Traces $NotMine", "it is owned by $Sid", 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] New-AdminFolder', '[fake] Register', 'DONE') }
     'folder-is-link'    = @{ Exit = 1
-                             Must = @("$Traces is a link", 'Nothing was changed')
-                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
+                             Must = @("$Traces $NotMine", 'it is a link', 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] New-AdminFolder', '[fake] Register', 'DONE') }
+    # The traces folder right, but a tmp the user made and owns in it: refused.
+    'tmp-owned-by-user' = @{ Exit = 1
+                             Must = @("The folder $Traces is already set up; unchanged.", "$Tmp $NotMine", "it is owned by $Sid", 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] New-AdminFolder', '[fake] Register', 'DONE') }
+    'tmp-is-link'       = @{ Exit = 1
+                             Must = @("$Tmp $NotMine", 'it is a link', 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] New-AdminFolder', '[fake] Register', 'DONE') }
+    # The user makes the folder between the check and the making: the making leaves theirs as it is, the check after
+    # it finds the folder is not this script's.
+    'folder-made-first' = @{ Exit = 1
+                             Must = @("[fake] New-AdminFolder ${Traces}: $AdminFolderSddl", "$Traces was not made as described", "it is owned by $Sid")
+                             MustNot = @("[fake] New-AdminFolder $Tmp", '[fake] Set-Acl', '[fake] Register', 'DONE') }
     'undo'              = @{ Exit = 0
                              Must = @("Removing the task 'TvLauncherTraceStart'", "Removing the task 'TvLauncherTraceSave'", "The folder $Traces and the traces in it are left in place", 'DONE')
                              MustNot = @('[fake] Register', '[fake] Set-Acl')
@@ -118,6 +142,10 @@ $Scenarios = [ordered]@{
     'trace-tmp-linked'  = @{ Exit = 1
                              Must = @('result: failed: ', '\tmp is a link')
                              MustNot = @('[fake] wpr', 'WROTE THROUGH') }
+    # A file where wpr's folder goes: making the folder fails, and the answer says so.
+    'trace-tmp-not-made' = @{ Exit = 1
+                             Must = @('result: failed: ', 'tmp')
+                             MustNot = @('[fake] wpr', 'result: none') }
     'trace-start-fails' = @{ Exit = 1
                              Must = @('result: failed: wpr exit -983562750: Invalid command syntax.')
                              MustNot = @('Error code') }
@@ -197,6 +225,7 @@ if ($Scenario -like 'trace-*') {
     } else {
         New-Item -ItemType Directory -Force -Path $output | Out-Null
     }
+    if ($Scenario -eq 'trace-tmp-not-made') { [IO.File]::WriteAllText((Join-Path $output 'tmp'), 'not a folder') }
     if ($Scenario -eq 'trace-tmp-linked') {
         # wpr's temporary folder a junction to another folder: the script must not use it.
         cmd /c mklink /J "$output\tmp" "$elsewhere" | Out-Null
@@ -281,11 +310,18 @@ function New-Rule([string]$Who, $Rights, $Inherit = 'None', $Propagate = 'None')
     New-Object Security.AccessControl.FileSystemAccessRule((New-SidObject $Who), $Rights, $Inherit, $Propagate, 'Allow')
 }
 
-# What a folder made under ProgramData gets by itself: inherited rules, Users allowed to write.
-function New-InheritedAcl {
+# What a folder made under ProgramData gets by itself: inherited rules, Users allowed to write; owned by whoever made it.
+function New-InheritedAcl([string]$Owner = $Sid) {
     $acl = New-Object Security.AccessControl.DirectorySecurity
-    $acl.SetOwner((New-SidObject $Sid))
+    $acl.SetOwner((New-SidObject $Owner))
     $acl.AddAccessRule((New-Rule 'S-1-5-32-545' 'Modify' 'ContainerInherit, ObjectInherit'))
+    $acl
+}
+
+# A folder as this script makes it, from the text form above (so the script's own rules are checked against it).
+function New-AdminFolderAcl {
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm($AdminFolderSddl)
     $acl
 }
 
@@ -330,9 +366,18 @@ if ($Scenario -in 'undo', 'undo-whatif', 'replaces-one') {
     $T.Tasks['TvLauncherTraceSave'] = New-FakeTask $(if ($Scenario -eq 'replaces-one') { '-File "C:\old\trace.ps1" -Save' } else { $SaveArgs })
 }
 switch ($Scenario) {
-    'folder-other-acl' { $T.Folders[$Traces] = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @() } }
-    'folder-not-empty' { $T.Folders[$Traces] = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @([pscustomobject]@{ Name = 'last-result.txt' }) } }
-    'folder-is-link'   { $T.Folders[$Traces] = @{ Attributes = 'Directory, ReparsePoint'; Acl = (New-InheritedAcl); Files = @() } }
+    'folder-other-acl'     { $T.Folders[$Traces] = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl 'S-1-5-32-544'); Files = @() } }
+    'folder-owned-by-user' { $T.Folders[$Traces] = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @() } }
+    'folder-not-empty'     { $T.Folders[$Traces] = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @([pscustomobject]@{ Name = 'last-result.txt' }) } }
+    'folder-is-link'       { $T.Folders[$Traces] = @{ Attributes = 'Directory, ReparsePoint'; Acl = (New-InheritedAcl); Files = @() } }
+}
+if ($Scenario -in 'folders-already-right', 'tmp-owned-by-user', 'tmp-is-link') {
+    $T.Folders[$Traces] = @{ Attributes = 'Directory'; Acl = (New-AdminFolderAcl); Files = @() }
+    $T.Folders[$Tmp] = switch ($Scenario) {
+        'folders-already-right' { @{ Attributes = 'Directory'; Acl = (New-AdminFolderAcl); Files = @() } }
+        'tmp-owned-by-user'     { @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @() } }
+        'tmp-is-link'           { @{ Attributes = 'Directory, ReparsePoint'; Acl = (New-AdminFolderAcl); Files = @() } }
+    }
 }
 
 function Fake-Admin { $T.Admin }
@@ -351,6 +396,14 @@ function Fake-NewItem {
     [CmdletBinding()] param($ItemType, $Path, [switch]$Force)
     Write-Host ("[fake] New-Item {0}" -f $Path)
     $T.Folders[$Path] = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @() }
+}
+function Fake-NewAdminFolder([string]$Path, $Acl) {
+    Write-Host ("[fake] New-AdminFolder {0}: {1}" -f $Path, $Acl.GetSecurityDescriptorSddlForm('Owner, Access'))
+    # Like Directory.CreateDirectory, a folder already there is left as it is.
+    if ($T.Folders[$Path] -is [hashtable]) { return }
+    # folder-made-first: the user made it a moment before.
+    if ($Scenario -eq 'folder-made-first') { $T.Folders[$Path] = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @() }; return }
+    $T.Folders[$Path] = @{ Attributes = 'Directory'; Acl = $Acl; Files = @() }
 }
 function Fake-GetAcl {
     [CmdletBinding()] param($LiteralPath)
@@ -394,6 +447,7 @@ Set-Alias Test-Path                   Fake-TestPath
 Set-Alias Get-Item                    Fake-GetItem
 Set-Alias Get-ChildItem               Fake-GetChildItem
 Set-Alias New-Item                    Fake-NewItem
+Set-Alias New-AdminFolder             Fake-NewAdminFolder
 Set-Alias Get-Acl                     Fake-GetAcl
 Set-Alias Set-Acl                     Fake-SetAcl
 Set-Alias Get-ScheduledTask           Fake-GetTask

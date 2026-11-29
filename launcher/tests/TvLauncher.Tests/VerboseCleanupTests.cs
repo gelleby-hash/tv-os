@@ -116,6 +116,22 @@ public sealed class VerboseCleanupTests : IDisposable
     }
 
     [Fact]
+    public void Never_deletes_wpr_working_files_in_the_traces_tmp_folder()
+    {
+        // wpr's files while it records: old and over the cap, still left alone, and not counted against the cap.
+        var working = Make("traces/tmp/wpr-working.etl", 500, Now.AddDays(-30));
+        var nested = Make("traces/tmp/sub/more.etl", 500, Now.AddDays(-30));
+        var trace = Make("traces/trace-1-mark.etl", 60, Now.AddDays(-1));
+
+        var result = VerboseCleanup.RunWithTraces(Path.Combine(_dir, "verbose"), [], Path.Combine(_dir, "traces"), 7, 100, Now, null);
+
+        Assert.True(File.Exists(working));
+        Assert.True(File.Exists(nested));
+        Assert.True(File.Exists(trace));
+        Assert.Equal((0, 0L), result);
+    }
+
+    [Fact]
     public void A_missing_traces_folder_leaves_the_verbose_cleanup_as_it_is()
     {
         var old = Make("verbose/old.log", 10, Now.AddDays(-8));

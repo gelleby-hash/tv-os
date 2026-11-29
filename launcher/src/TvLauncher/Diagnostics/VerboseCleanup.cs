@@ -28,13 +28,14 @@ public static class VerboseCleanup
 
     /// <summary>
     /// <see cref="Run"/> on the verbose folder, then on <paramref name="tracesFolder"/>, where the elevated task saves
-    /// the Windows traces outside it, with the same age rule and a cap of its own. The counts are added up.
+    /// the Windows traces outside it, with the same age rule and a cap of its own. The counts are added up. Only the
+    /// traces folder's own files: its <c>tmp</c> folder holds wpr's working files while it records.
     /// </summary>
     public static (int Files, long Bytes) RunWithTraces(string folder, IEnumerable<string> extraFiles, string tracesFolder,
         int keepDays, long maxBytes, DateTime nowUtc, string? keep)
     {
         var (files, bytes) = Run(folder, extraFiles, keepDays, maxBytes, nowUtc, keep);
-        var (traces, traceBytes) = Run(tracesFolder, [], keepDays, maxBytes, nowUtc, null);
+        var (traces, traceBytes) = Run(tracesFolder, [], keepDays, maxBytes, nowUtc, null, SearchOption.TopDirectoryOnly);
         return (files + traces, bytes + traceBytes);
     }
 
@@ -42,8 +43,10 @@ public static class VerboseCleanup
     /// Deletes files under <paramref name="folder"/> and in <paramref name="extraFiles"/> last written more than
     /// <paramref name="keepDays"/> before <paramref name="nowUtc"/>, then the oldest under the folder until it holds
     /// at most <paramref name="maxBytes"/>. Never <paramref name="keep"/>; a file it cannot delete is skipped.
+    /// <paramref name="search"/> says whether the folder's subfolders count (they do unless told otherwise).
     /// </summary>
-    public static (int Files, long Bytes) Run(string folder, IEnumerable<string> extraFiles, int keepDays, long maxBytes, DateTime nowUtc, string? keep)
+    public static (int Files, long Bytes) Run(string folder, IEnumerable<string> extraFiles, int keepDays, long maxBytes, DateTime nowUtc, string? keep,
+        SearchOption search = SearchOption.AllDirectories)
     {
         var cutoff = nowUtc - TimeSpan.FromDays(keepDays);
         int files = 0;
@@ -79,7 +82,7 @@ public static class VerboseCleanup
             return (files, bytes);
 
         var remaining = new List<FileInfo>();
-        foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories))
+        foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", search))
         {
             if (!IsKept(file) && file.LastWriteTimeUtc < cutoff && TryDelete(file))
                 continue;
