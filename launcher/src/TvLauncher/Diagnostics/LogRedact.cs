@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace TvLauncher.Diagnostics;
@@ -56,50 +55,52 @@ public static class LogRedact
     }
 
     /// <summary>
-    /// A JSON message with the value of any property whose name contains lat, lon, lng or coord (any case)
-    /// replaced, at any depth, cut to <paramref name="max"/> characters. Text that is not JSON cannot be
-    /// checked, so it is not written at all.
+    /// A JSON message with the value of any property named lat, lon, lng, latitude or longitude (or ending
+    /// so) or containing coord, any case, replaced at any depth, and every string that is a web address cut
+    /// down to <see cref="Address"/>; then cut to <paramref name="max"/> characters. Text that is not JSON
+    /// cannot be checked, so it is not written at all. Never throws.
     /// </summary>
-    public static string Message(string json, int max = 500)
+    public static string Message(string? json, int max = 500)
     {
-        string text;
         try
         {
-            var node = JsonNode.Parse(json);
-            if (node is not null)
-                Hide(node);
-            text = node?.ToJsonString() ?? "null";
+            if (json is null)
+                return "(not json)";
+            var text = (Clean(JsonNode.Parse(json)) is { } node ? node.ToJsonString() : "null");
+            return text.Length > max ? text[..max] + "..." : text;
         }
-        catch (JsonException)
+        catch (Exception)
         {
             return "(not json)";
         }
-        return text.Length > max ? text[..max] + "..." : text;
     }
 
-    private static void Hide(JsonNode node)
+    private static JsonNode? Clean(JsonNode? node)
     {
         if (node is JsonObject obj)
         {
-            foreach (var key in obj.Select(p => p.Key).ToList())
-            {
-                if (IsCoordinateName(key))
-                    obj[key] = Hidden;
-                else if (obj[key] is { } child)
-                    Hide(child);
-            }
+            var clean = new JsonObject();
+            foreach (var (key, child) in obj.ToList())
+                clean[key] = IsCoordinateName(key) ? Hidden : Clean(child);
+            return clean;
         }
-        else if (node is JsonArray array)
+        if (node is JsonArray array)
         {
+            var clean = new JsonArray();
             foreach (var child in array)
-                if (child is not null)
-                    Hide(child);
+                clean.Add(Clean(child));
+            return clean;
         }
+        if (node is JsonValue value && value.TryGetValue<string>(out var text)
+            && Uri.TryCreate(text, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+            return Address(text);
+        return node?.DeepClone();
     }
 
+    private static readonly string[] CoordinateEndings = ["lat", "lon", "lng", "latitude", "longitude"];
+
     private static bool IsCoordinateName(string name) =>
-        name.Contains("lat", StringComparison.OrdinalIgnoreCase)
-        || name.Contains("lon", StringComparison.OrdinalIgnoreCase)
-        || name.Contains("lng", StringComparison.OrdinalIgnoreCase)
-        || name.Contains("coord", StringComparison.OrdinalIgnoreCase);
+        name.Contains("coord", StringComparison.OrdinalIgnoreCase)
+        || CoordinateEndings.Any(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
 }

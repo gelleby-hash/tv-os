@@ -61,4 +61,28 @@ public sealed class LogRedactTests
     {
         Assert.Equal("(not json)", LogRedact.Message("lat=51.5"));
     }
+
+    [Fact]
+    public void Message_never_throws()
+    {
+        Assert.Equal("(not json)", LogRedact.Message("{\"lat\":1,\"lat\":2}"));
+        Assert.Equal("(not json)", LogRedact.Message(null));
+    }
+
+    [Fact]
+    public void Message_cuts_web_addresses_in_values_to_scheme_host_and_path()
+    {
+        var shown = LogRedact.Message("{\"url\":\"https://api.x/forecast?latitude=51.5#f\",\"n\":[\"http://a.b/c?d=1\"]}");
+        Assert.Equal("{\"url\":\"https://api.x/forecast\",\"n\":[\"http://a.b/c\"]}", shown);
+    }
+
+    [Fact]
+    public void Message_hides_coordinate_names_but_not_lookalikes()
+    {
+        var shown = LogRedact.Message(
+            "{\"lat\":1,\"userLat\":2,\"Longitude\":3,\"coords\":4,\"platform\":\"p\",\"translate\":\"t\",\"template\":\"m\",\"latency\":5}");
+        Assert.Equal(
+            "{\"lat\":\"(hidden)\",\"userLat\":\"(hidden)\",\"Longitude\":\"(hidden)\",\"coords\":\"(hidden)\","
+            + "\"platform\":\"p\",\"translate\":\"t\",\"template\":\"m\",\"latency\":5}", shown);
+    }
 }
