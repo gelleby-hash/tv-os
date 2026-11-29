@@ -962,6 +962,10 @@ public sealed class LauncherConfigTests : IDisposable
         Assert.Equal("[data-testid=\"expandPlayerButton\"]", plex.PlayerExpand);
         // Back left a playing film playing in that bar; its Close Player stops it (2026-11-29).
         Assert.Equal("Close Player", plex.PlayerBack);
+        // During an advert the remote's Down picked the advert's "Learn more" (the only button in the player then) and OK
+        // pressed it, which left Plex for another page (2026-11-29). It is a direct child of the player layer; Plex's
+        // Skip Intro and Skip Credits share its class but sit in a wrapper, so they stay.
+        Assert.Equal("[class*=\"Player-fullPlayerContainer\"] > [class*=\"AudioVideoFullPlayer-overlayButton\"]", plex.HideElements);
         Assert.Equal(4, plex.BoostGain);
         Assert.Contains("--autoplay-policy=no-user-gesture-required", plex.BrowserArgs);
         Assert.True(plex.ArrowNav);

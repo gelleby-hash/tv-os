@@ -90,6 +90,7 @@
       "FocusFirst": "[data-testid=\"preplay-play\"]",
       "PlayerExpand": "[data-testid=\"expandPlayerButton\"]",
       "PlayerBack": "Close Player",
+      "HideElements": "[class*=\"Player-fullPlayerContainer\"] > [class*=\"AudioVideoFullPlayer-overlayButton\"]",
       "Icon": "icons/plex.svg"
     }
   ],
