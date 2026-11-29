@@ -20,7 +20,7 @@
   // The row picked up in the Apps panel to be moved (its app id), or null.
   var carryingId = null;
   var precip = window.TVSky.Precip($('precip'), $('flash'));
-  var scope = $('home'), focused = null, homeFocus = null, rowOffset = 0, skyKey = '', pendingPower = null;
+  var scope = $('home'), focused = null, homeFocus = null, rowOffset = 0, skyKey = '', pendingPower = null, lastApp = null;
   var boostApps = window.TVApps.boostApps(), boostOn, boostKnown = false;
   // The tiles wait for Windows HDR on the screen this page is on (the host's requireHdr). Without matchMedia there is nothing to wait for.
   var hdrQuery = window.matchMedia ? window.matchMedia('(dynamic-range: high)') : null;
@@ -714,6 +714,7 @@
     if (!el) return;
     var d = el.dataset;
     if (d.app) {
+      lastApp = d.app;
       var app = allApps.filter(function (a) { return a.id === d.app; })[0];
       window.TVApps.launch(d.app).catch(function (e) { toast(tr('Could not open {app}.', { app: app ? app.name : tr('app') }) + ' ' + tr(e.message)); });
     } else if (d.appRow || d.appVersion || d.appShow) {
@@ -767,14 +768,18 @@
     if (scope !== $('home')) closeOverlay();
   }
 
-  // The host brought the home screen to the front (Home key): start from a clean first tile. Home is not an answer to the
-  // pop-up the launcher opened by itself, so that one comes back over the home screen.
+  // The host brought the home screen to the front (Home key): back on the tile of the app last opened, so OK opens it
+  // again (on the first tile, OK after leaving Plex opened YouTube, owner 2026-11-29), or the first tile if none was
+  // opened or it is no longer on the row. Home is not an answer to the pop-up the launcher opened by itself, so that
+  // one comes back over the home screen.
   H.on('home', function () {
     if (askState === 'shown') askState = 'waiting';
     closeOverlay();
     rowOffset = 0;
     scrollGrid(null);
-    if (scope === $('home')) focusEl(firstTile()); else homeFocus = firstTile();
+    var left = lastApp && Array.prototype.filter.call($('grid').querySelectorAll('.tile'), function (t) { return t.dataset.app === lastApp; })[0];
+    var to = left || firstTile();
+    if (scope === $('home')) focusEl(to); else homeFocus = to;
     maybeAsk();
     requestAnimationFrame(function () { H.post({ type: 'homeShown', at: performance.now() }); });
   });

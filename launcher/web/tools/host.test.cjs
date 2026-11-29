@@ -152,7 +152,9 @@ test('the remote Back key (VK 166, Browser Back) closes an open overlay', async 
   assert.equal(page.$('forecast').hidden, true);
 });
 
-test('home message closes overlays and focuses the first tile', async () => {
+// Home comes back to the tile of the app the viewer left, so OK opens it again: on the first tile, OK after leaving
+// Plex opened YouTube (owner, 2026-11-29). The first plan (2026-10-25) had Home start from the first tile.
+test('home message closes overlays and focuses the tile of the app last opened', async () => {
   const page = await ready();
   tiles(page)[1].click();
   button(page, 'forecast').click();
@@ -161,12 +163,28 @@ test('home message closes overlays and focuses the first tile', async () => {
 
   page.deliver({ type: 'home' });
   assert.equal(page.$('forecast').hidden, true);
-  assert.equal(page.focused().dataset.app, 'youtube');
+  assert.equal(page.focused().dataset.app, 'disney');
   assert.equal(sent(page).filter(m => m.type === 'homeShown').length, 0, 'not before the next frame');
   page.flushFrames();
   const shown = sent(page).filter(m => m.type === 'homeShown');
   assert.equal(shown.length, 1);
   assert.equal(typeof shown[0].at, 'number');
+});
+
+test('home message with no app opened yet focuses the first tile', async () => {
+  const page = await ready();
+  button(page, 'forecast').click();
+  page.deliver({ type: 'home' });
+  assert.equal(page.focused().dataset.app, 'youtube');
+});
+
+test('home message focuses the first tile when the app last opened is no longer on the row', async () => {
+  const page = await ready();
+  tiles(page)[1].click();
+  page.deliver({ type: 'apps', apps: [appOf('youtube', 'YouTube'), appOf('disney', 'Disney+', false)], boostApps: [] });
+  await page.settle();
+  page.deliver({ type: 'home' });
+  assert.equal(page.focused().dataset.app, 'youtube');
 });
 
 test('home message also leaves the confirm dialog and ambient mode', async () => {
