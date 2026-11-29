@@ -43,4 +43,27 @@ public sealed class RepeatFolderTests
         Assert.Equal("Right", folder.Add("Right", Start.AddSeconds(2)));
         Assert.Null(folder.Finished);
     }
+
+    [Fact]
+    public void RepeatFolder_end_gives_a_run_still_repeating_at_the_close()
+    {
+        var folder = new RepeatFolder();
+        folder.Add("Down", Start);
+        folder.Add("Down", Start.AddMilliseconds(30));
+        folder.Add("Down", Start.AddMilliseconds(60));
+
+        // Too soon for Flush; the launcher is closing, so the count is written now or never.
+        Assert.Null(folder.Flush(Start.AddMilliseconds(100)));
+        Assert.Equal("Down x 2", folder.End());
+        Assert.Null(folder.End());
+    }
+
+    [Fact]
+    public void RepeatFolder_end_with_no_repeats_is_null()
+    {
+        var folder = new RepeatFolder();
+        Assert.Null(folder.End());
+        folder.Add("Up", Start);
+        Assert.Null(folder.End());
+    }
 }

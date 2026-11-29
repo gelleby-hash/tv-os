@@ -153,6 +153,18 @@ $Scenarios = [ordered]@{
                              Must = @('-quiet-key.etl -skipPdbGen', 'result: saved trace-', 'user folder: request.txt')
                              MustNot = @('user folder: nothing', 'last-result')
                              Order = '(?s)\[fake\] wpr -stop .*\\ProgramData-traces\\trace-\d{8}-\d{6}-quiet-key\.etl -skipPdbGen.*\[fake\] wpr -cancel.*\[fake\] wpr -start.*result: saved trace-\d{8}-\d{6}-quiet-key\.etl' }
+    'trace-cancel'      = @{ Exit = 0
+                             Must = @('[fake] wpr -cancel', 'result: cancelled', 'user folder: request.txt')
+                             MustNot = @('[fake] wpr -start', '[fake] wpr -stop', 'nothing to cancel')
+                             Count = @{ '[fake] wpr' = 1 } }
+    'trace-cancel-nothing' = @{ Exit = 0
+                             Must = @('[fake] wpr -cancel', 'result: nothing to cancel: wpr exit -984943658: There are no trace profiles running.')
+                             MustNot = @('[fake] wpr -start', '[fake] wpr -stop', 'result: cancelled')
+                             Count = @{ '[fake] wpr' = 1 } }
+    # Exactly cancel: any other spelling is no known request, and wpr is not run.
+    'trace-cancel-not-exact' = @{ Exit = 1
+                             Must = @('result: failed: the request named no known reason')
+                             MustNot = @('[fake] wpr') }
     'trace-bad-reason'  = @{ Exit = 1
                              Must = @('result: failed: the request named no known reason', 'user folder: request.txt')
                              MustNot = @('[fake] wpr') }
@@ -234,6 +246,9 @@ if ($Scenario -like 'trace-*') {
     $request = Join-Path $userTraces 'request.txt'
     switch ($Scenario) {
         'trace-save'          { [IO.File]::WriteAllText($request, 'quiet-key') }
+        'trace-cancel'        { [IO.File]::WriteAllText($request, 'cancel') }
+        'trace-cancel-nothing' { [IO.File]::WriteAllText($request, 'cancel') }
+        'trace-cancel-not-exact' { [IO.File]::WriteAllText($request, 'Cancel') }
         'trace-bad-reason'    { [IO.File]::WriteAllText($request, 'mark; calc') }
         'trace-long-request'  { [IO.File]::WriteAllText($request, 'black' + (' ' * 20)) }
         'trace-stop-fails'    { [IO.File]::WriteAllText($request, 'black') }
@@ -261,6 +276,8 @@ if ($Scenario -like 'trace-*') {
             StopCode    = $(if ($Scenario -eq 'trace-stop-fails') { 1 } else { 0 })
             StartCode   = $(if ($Scenario -in 'trace-start-fails', 'trace-restart-fails') { -983562750 } else { 0 })
             StopText    = 'Invalid command syntax.'
+            CancelCode  = $(if ($Scenario -eq 'trace-cancel-nothing') { -984943658 } else { 0 })
+            CancelText  = 'There are no trace profiles running.'
             StartText   = "Invalid command syntax.`r`n`r`nError code: 0xc5600602"
         }
         function Fake-Wpr {
@@ -273,6 +290,7 @@ if ($Scenario -like 'trace-*') {
             switch ($args[0]) {
                 '-stop'  { [pscustomobject]@{ Code = $T.StopCode; Text = $(if ($T.StopCode) { $T.StopText } else { '' }) } }
                 '-start' { [pscustomobject]@{ Code = $T.StartCode; Text = $(if ($T.StartCode) { $T.StartText } else { '' }) } }
+                '-cancel' { [pscustomobject]@{ Code = $T.CancelCode; Text = $(if ($T.CancelCode) { $T.CancelText } else { '' }) } }
                 default  { [pscustomobject]@{ Code = 0; Text = '' } }
             }
         }

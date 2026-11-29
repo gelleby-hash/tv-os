@@ -23,8 +23,9 @@ public sealed class TraceTaskException(string message, bool missing) : Exception
 /// The verbose log's Trace part. Windows Performance Recorder needs administrator rights and the launcher has none, so
 /// two scheduled tasks running with highest privileges do the recording (setup\minipc-verbose-trace.ps1 makes them,
 /// trace\verbose-trace.ps1 is what they run): <see cref="StartTask"/> starts a recording kept in memory, and
-/// <see cref="SaveTask"/> saves it and starts it again. The launcher writes the reason to <see cref="RequestFile"/> in
-/// its own verbose traces folder before a save (the tasks only read it), and each task answers in
+/// <see cref="SaveTask"/> saves it and starts it again, or only ends it when asked to cancel. The launcher writes the
+/// reason to <see cref="RequestFile"/> in its own verbose traces folder before a save (the tasks only read it), and
+/// each task answers in
 /// <see cref="ResultFile"/> in <see cref="OutputFolder"/>, beside the saved traces, which the launcher waits for up to
 /// <see cref="ResultWait"/>. Only administrators can write in that folder (the setup script sets it so; the launcher
 /// may read and delete its files), so the elevated script cannot be steered by files the launcher writes. It does run
@@ -39,6 +40,8 @@ public sealed class TraceRecorder
     public const string StartTask = "TvLauncherTraceStart";
     public const string SaveTask = "TvLauncherTraceSave";
     public const string RequestFile = "request.txt";
+    /// <summary>The request that ends the recording without saving it or starting it again.</summary>
+    public const string CancelRequest = "cancel";
     public const string ResultFile = "last-result.txt";
 
     /// <summary>Where the tasks save the traces and their answers: C:\ProgramData\TvLauncherTraces, a folder of its own.</summary>
@@ -144,6 +147,40 @@ public sealed class TraceRecorder
         }
     });
 
+    /// <summary>
+    /// Ends the recording without saving it or starting it again: at the launcher's stop when Trace was on, and at the
+    /// start when it is off, since a recording an earlier run started goes on until it is cancelled. Asks the save task
+    /// with the request <see cref="CancelRequest"/> and returns once Windows has taken it, without waiting for the
+    /// answer. Nothing when the administrators' folder is missing (the tasks were never set up) or the tasks are known
+    /// to be missing; a task found missing now is not logged, as there is then nothing to cancel.
+    /// </summary>
+    public Task CancelAsync() => Task.Run(async () =>
+    {
+        lock (_lock)
+        {
+            if (_noTask)
+                return;
+        }
+        try
+        {
+            if (!Directory.Exists(_output))
+                return;
+            Directory.CreateDirectory(_requests);
+            File.WriteAllText(Path.Combine(_requests, RequestFile), CancelRequest);
+            await _tasks.RunAsync(SaveTask);
+            Log("asked to cancel the recording");
+        }
+        catch (TraceTaskException ex) when (ex.Missing)
+        {
+            lock (_lock)
+                _noTask = true;
+        }
+        catch (Exception ex)
+        {
+            Log("cancel failed: " + ex.GetType().Name + ": " + Cut(ex.Message));
+        }
+    });
+
     // The task's answer, or "failed: why" when there is none. With no such task, says so once and asks no more.
     private async Task<string> RunAsync(string task, TraceReason? reason)
     {
@@ -164,7 +201,7 @@ public sealed class TraceRecorder
             var started = _time.GetTimestamp();
             while (true)
             {
-                if (Answer(result) is { } answer)
+                if (Answer(result) is { } answer && (reason is not { } asked || IsFor(answer, asked)))
                     return answer;
                 if (_time.GetElapsedTime(started) >= ResultWait)
                     return $"failed: no answer from {task} in {ResultWait.TotalSeconds:0} s";
@@ -207,6 +244,16 @@ public sealed class TraceRecorder
         {
             return null;
         }
+    }
+
+    // False for a save's answer naming another reason's trace: a late answer from an earlier save, written after this
+    // save cleared the old one. Anything else is this save's answer.
+    private static bool IsFor(string answer, TraceReason reason)
+    {
+        if (!answer.StartsWith("saved "))
+            return true;
+        var file = answer[6..].Split(';')[0].Trim();
+        return file.EndsWith("-" + TraceTriggers.Name(reason) + ".etl", StringComparison.Ordinal);
     }
 
     // One short line of the answer, however long or odd what is in the file.

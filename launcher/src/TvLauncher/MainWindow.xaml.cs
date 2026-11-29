@@ -571,7 +571,7 @@ public partial class MainWindow : Window
     }
 
     // Deletes verbose output past KeepDays and over the size cap, and the same for the saved Windows traces (their own
-    // cap, in the administrators' folder), at the start and every hour, off the UI thread.
+    // fixed cap, in the administrators' folder), at the start and every hour, off the UI thread.
     // Runs with Verbose off too, since the output of an earlier run stays. A failure is logged and the next run tries again.
     private void StartVerboseCleanup()
     {
@@ -583,7 +583,7 @@ public partial class MainWindow : Window
             try
             {
                 var (files, bytes) = VerboseCleanup.RunWithTraces(folder, VerboseCleanup.ChromiumLiveLogs(localAppData),
-                    TraceRecorder.OutputFolder, settings.KeepDays, settings.MaxMegabytes * 1024L * 1024L, DateTime.UtcNow, _verbose?.FilePath);
+                    TraceRecorder.OutputFolder, settings.KeepDays, settings.MaxMegabytes * 1024L * 1024L, VerboseCleanup.TracesMaxBytes, DateTime.UtcNow, _verbose?.FilePath);
                 if (files > 0)
                     _timing.Mark($"verbose cleanup: deleted {files} files, {bytes / (1024 * 1024)} MB");
             }
@@ -963,7 +963,6 @@ public partial class MainWindow : Window
         _keyFlushTimer?.Stop();
         _mouseWatch?.Dispose();
         _screenWatch?.Dispose();
-        _verbose?.Dispose();
         _probe?.Dispose();
         _displayProbe?.Dispose();
         _network?.Dispose();
@@ -977,6 +976,25 @@ public partial class MainWindow : Window
         _hook?.Dispose();
         _rawMouse?.Dispose();
         _webView?.Dispose();
+        StopVerbose();
+    }
+
+    // Last in Stop, so every part's closing line still reaches the verbose log: the recording cancelled (waited for only
+    // until Windows has the request, at most 2 s; the answer is not waited for), a held key's count, then the log closed.
+    private void StopVerbose()
+    {
+        try
+        {
+            if (_trace is { } trace && _config.Verbose.Trace)
+                trace.CancelAsync().Wait(TimeSpan.FromSeconds(2));
+        }
+        catch (Exception ex)
+        {
+            Log("trace: cancel at the close failed: " + ex.GetType().Name);
+        }
+        if (_keyFolder?.End() is { } run)
+            _verbose?.Write("keys", run);
+        _verbose?.Dispose();
     }
 
     private static bool IsHomePage(string uri) =>
@@ -1076,18 +1094,24 @@ public partial class MainWindow : Window
     }
 
     // The Windows trace: the elevated task keeps it in memory from now, and a black spell, a quiet key or a mark saves it.
-    // Made whenever verbose logging is on, so a quiet key or a mark still logs its line with Trace off.
+    // Made whenever verbose logging is on, so a quiet key or a mark still logs its line with Trace off. With Trace off
+    // (or verbose logging off) a recording an earlier run started is cancelled instead, once the tasks are set up; with
+    // verbose logging off that writes nothing to either log.
     private void StartVerboseTrace()
     {
+        var requests = Path.Combine(DataFolder, "verbose", "traces");
         if (_verbose is not { } verbose)
+        {
+            _ = new TraceRecorder(new SchtasksTraceTasks(), requests, TraceRecorder.OutputFolder, traceOn: false, _ => { }).CancelAsync();
             return;
-        var trace = _trace = new TraceRecorder(new SchtasksTraceTasks(), Path.Combine(DataFolder, "verbose", "traces"),
+        }
+        var trace = _trace = new TraceRecorder(new SchtasksTraceTasks(), requests,
             TraceRecorder.OutputFolder, _config.Verbose.Trace, text =>
             {
                 Log("trace: " + text);
                 verbose.Write("trace", text);
             });
-        _ = trace.StartAsync();
+        _ = _config.Verbose.Trace ? trace.StartAsync() : trace.CancelAsync();
     }
 
     // Saves the trace for a trigger, with a thumbnail of the screen now from the screen part when it runs. Never waits
@@ -1108,7 +1132,8 @@ public partial class MainWindow : Window
         return trace.SaveAsync(reason, why is null ? thumbnail : why + "; " + thumbnail);
     }
 
-    // A black spell's trace is saved once it has lasted BlackSpellSave.After, so its onset is in the trace.
+    // A black spell's trace is saved once it has lasted BlackSpellSave.After, so its onset is in the trace, and only
+    // while the app in front plays a video: black with the sound going on is the fault, a loading page is not.
     private async Task OnBlackChange(BlackChange change)
     {
         try
@@ -1116,8 +1141,17 @@ public partial class MainWindow : Window
             if (_blackSave.Changed(change, DateTime.UtcNow) is not { } due)
                 return;
             await Task.Delay(due.Wait);
-            if (_blackSave.Due(due.Spell))
-                await SaveTraceAsync(TraceReason.Black);
+            var id = _switcher?.CurrentAppId;
+            var playing = id is not null && _switcher!.Views.OfType<WebAppView>().FirstOrDefault(v => v.Id == id) is { VideoPlaying: true };
+            switch (_blackSave.Due(due.Spell, playing))
+            {
+                case BlackDue.Save:
+                    await SaveTraceAsync(TraceReason.Black);
+                    break;
+                case BlackDue.NoVideo:
+                    _verbose?.Write("trace", $"black spell not saved: no video playing in {id ?? "home"}");
+                    break;
+            }
         }
         catch (Exception ex)
         {
@@ -1131,6 +1165,9 @@ public partial class MainWindow : Window
     {
         if (_hook is not { } hook || _trace is null || !_config.Verbose.TraceOnQuietKey)
             return;
+        var settings = _config.Verbose;
+        if (TraceTriggers.QuietKeyProblem(settings.TraceOnQuietKey, settings.Video, settings.Pages, settings.Screen) is { } problem)
+            _verbose?.Write("trace", problem);
         var quietSeconds = _config.Verbose.QuietSeconds;
         var lastKey = DateTime.UtcNow;
         hook.KeyEvent += (vk, down, injected, swallowed) =>

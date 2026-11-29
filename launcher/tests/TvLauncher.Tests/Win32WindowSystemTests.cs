@@ -71,4 +71,34 @@ public sealed class Win32WindowSystemTests
     {
         Assert.Equal("nothing in front", Win32WindowSystem.Describe(IntPtr.Zero, new IntPtr(0x1234)));
     }
+
+    [Fact]
+    public void ProcessNames_looks_each_pid_up_once()
+    {
+        var lookups = new List<int>();
+        var names = new ProcessNames(pid => { lookups.Add(pid); return pid == 7 ? "TvLauncher" : "explorer"; });
+
+        Assert.Equal("TvLauncher", names.Name(7));
+        Assert.Equal("TvLauncher", names.Name(7));
+        Assert.Equal("explorer", names.Name(8));
+        Assert.Equal([7, 8], lookups);
+    }
+
+    [Fact]
+    public void ProcessNames_a_failed_lookup_is_the_pid_and_is_tried_again()
+    {
+        var lookups = 0;
+        var names = new ProcessNames(_ => { lookups++; return null; });
+
+        Assert.Equal("pid 9", names.Name(9));
+        Assert.Equal("pid 9", names.Name(9));
+        Assert.Equal(2, lookups);
+    }
+
+    [Fact]
+    public void ProcessNames_this_process_by_its_real_name()
+    {
+        using var me = System.Diagnostics.Process.GetCurrentProcess();
+        Assert.Equal(me.ProcessName, new ProcessNames().Name(me.Id));
+    }
 }

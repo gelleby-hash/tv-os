@@ -16,6 +16,11 @@ namespace TvLauncher.Apps;
 public sealed class DisplayProbe : IDisposable
 {
     public static readonly TimeSpan CheckEvery = TimeSpan.FromMilliseconds(100);
+    /// <summary>
+    /// How often the verbose probe checks after the watch time, for the rest of the run: the display configuration is
+    /// read on the UI thread, and <c>WM_DISPLAYCHANGE</c> and the power notices still catch a change at once.
+    /// </summary>
+    public static readonly TimeSpan CheckEveryLater = TimeSpan.FromSeconds(1);
     public const int MaxLines = ProbeOutput.MaxLines;
 
     private const int WM_DISPLAYCHANGE = 0x007E;
@@ -48,12 +53,22 @@ public sealed class DisplayProbe : IDisposable
     public DisplayProbe(HwndSource? source, Func<TimeSpan> sinceStart, Action<string> log, Action<string>? verbose = null)
     {
         _source = source;
-        _out = new ProbeOutput("display probe", "display", log, verbose, sinceStart);
+        _out = new ProbeOutput("display probe", log, verbose, sinceStart);
         _last = Read();
         _out.Now(_last);
         _source?.AddHook(OnMessage);
         if (verbose != null)
-            RegisterWindowsNotices();
+        {
+            // A failure here must not stop the launcher's start (the probe is made before the home page).
+            try
+            {
+                RegisterWindowsNotices();
+            }
+            catch (Exception e)
+            {
+                _out.VerboseOnly($"windows notices not registered: {e.GetType().Name}: {e.Message}");
+            }
+        }
         _check = new DispatcherTimer { Interval = CheckEvery };
         _check.Tick += (_, _) => Check();
         _check.Start();
@@ -162,10 +177,13 @@ public sealed class DisplayProbe : IDisposable
 
     /// <summary>
     /// Stops writing to <c>launcher.log</c>, with one line saying when. The owner calls it after the watch time. With a
-    /// verbose sink the probe goes on for the whole run; without one it stops, as it always has.
+    /// verbose sink the probe goes on for the whole run, checking every <see cref="CheckEveryLater"/>; without one it
+    /// stops, as it always has.
     /// </summary>
     public void StopLog()
     {
+        if (_watching)
+            _check.Interval = CheckEveryLater;
         _out.CloseLog();
         if (_out.Finished)
             Dispose();
@@ -188,6 +206,10 @@ public sealed class DisplayProbe : IDisposable
         _out.CloseLog();
         _out.VerboseOnly("stopped");
     }
+
+    internal TimeSpan CheckInterval => _check.Interval;
+
+    internal bool Watching => _watching;
 
     /// <summary>The active screens now, as <see cref="Line"/> writes them, or why they could not be read.</summary>
     public static string Read()

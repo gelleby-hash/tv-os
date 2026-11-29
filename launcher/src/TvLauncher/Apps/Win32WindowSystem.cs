@@ -6,6 +6,7 @@ namespace TvLauncher.Apps;
 public sealed class Win32WindowSystem
 {
     private readonly Action<string>? _log;
+    private readonly ProcessNames _names = new();
 
     /// <param name="log">Receives a line when bringing a window to the front fails, so it shows in the launcher log.</param>
     public Win32WindowSystem(Action<string>? log = null) => _log = log;
@@ -45,8 +46,7 @@ public sealed class Win32WindowSystem
         if (front != IntPtr.Zero)
         {
             var thread = NativeMethods.GetWindowThreadProcessId(front, out var pid);
-            try { program = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; }
-            catch (Exception) { program = "pid " + pid; }
+            program = _names.Name((int)pid);
             frontClass = ClassName(front);
             var info = new NativeMethods.GUITHREADINFO { cbSize = Marshal.SizeOf<NativeMethods.GUITHREADINFO>() };
             if (NativeMethods.GetGUIThreadInfo(thread, ref info) && info.hwndFocus != IntPtr.Zero)
@@ -180,5 +180,50 @@ public sealed class Win32WindowSystem
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern uint SendInput(uint count, INPUT[] inputs, int size);
+    }
+}
+
+/// <summary>
+/// Program names by process id, each looked up once: asking Windows for a process's name reads the whole process list,
+/// too slow for every key line on the UI thread ahead of Home. A lookup that fails gives "pid N" and is tried again
+/// next time. A pid Windows gives to a new process after the old one ended keeps the old name (rare in an evening);
+/// the cache is emptied at <see cref="MostKept"/> names.
+/// </summary>
+internal sealed class ProcessNames(Func<int, string?>? lookup = null)
+{
+    public const int MostKept = 256;
+
+    private readonly Func<int, string?> _lookup = lookup ?? Lookup;
+    private readonly Dictionary<int, string> _names = [];
+
+    public string Name(int pid)
+    {
+        lock (_names)
+        {
+            if (_names.TryGetValue(pid, out var known))
+                return known;
+        }
+        if (_lookup(pid) is not { } name)
+            return "pid " + pid;
+        lock (_names)
+        {
+            if (_names.Count >= MostKept)
+                _names.Clear();
+            _names[pid] = name;
+        }
+        return name;
+    }
+
+    private static string? Lookup(int pid)
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            return process.ProcessName;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 }

@@ -3,7 +3,8 @@ namespace TvLauncher.Diagnostics;
 /// <summary>
 /// Folds a held key's repeats into one line for the verbose log: the first press is a line, the repeats within
 /// <see cref="Gap"/> of each other are counted, and the count is written as "key x N" when another key arrives
-/// (<see cref="Finished"/>) or the repeats stop (<see cref="Flush"/>). Used from one thread.
+/// (<see cref="Finished"/>), the repeats stop (<see cref="Flush"/>) or the launcher closes (<see cref="End"/>). Used
+/// from one thread.
 /// </summary>
 public sealed class RepeatFolder
 {
@@ -34,6 +35,9 @@ public sealed class RepeatFolder
 
     /// <summary>"key x N" for a run of repeats that stopped at least <see cref="Gap"/> ago, or null.</summary>
     public string? Flush(DateTime at) => _key is not null && at - _last >= Gap ? Take() : null;
+
+    /// <summary>"key x N" for the run going on now however recent its last repeat, or null: at the close, when there is no later Flush.</summary>
+    public string? End() => Take();
 
     private string? Take()
     {

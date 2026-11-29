@@ -33,7 +33,7 @@ public sealed class ForegroundProbe : IDisposable
     public ForegroundProbe(IntPtr ours, Func<TimeSpan> sinceStart, Action<string> log, Action<string>? verbose = null)
     {
         _ours = ours;
-        _out = new ProbeOutput("front probe", "front", log, verbose, sinceStart);
+        _out = new ProbeOutput("front probe", log, verbose, sinceStart);
         _callback = (_, _, hwnd, _, _, _, _) => Seen(hwnd);
         _hook = NativeMethods.SetWinEventHook(NativeMethods.EVENT_SYSTEM_FOREGROUND, NativeMethods.EVENT_SYSTEM_FOREGROUND,
             IntPtr.Zero, _callback, 0, 0, NativeMethods.WINEVENT_OUTOFCONTEXT);

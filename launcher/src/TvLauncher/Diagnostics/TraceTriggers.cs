@@ -9,20 +9,21 @@ public enum TraceReason { Black, QuietKey, Mark }
 public enum TraceDecision { Save, Busy, Limit, Off }
 
 /// <summary>
-/// Which triggers save the trace. Black spells and quiet keys share <see cref="AutomaticPerDay"/> saves a day and marks
-/// have <see cref="MarksPerDay"/> of their own, so automatic saves never use up the owner's marks; a day is a local
-/// date. One at a time: while a start or save runs (<see cref="Busy"/>) every trigger is busy, and a busy trigger uses
-/// up nothing. No clock, files or threads here: <see cref="TraceRecorder"/> calls it under its lock.
+/// Which triggers save the trace. Each kind has its own saves a day, <see cref="BlackPerDay"/> black spells,
+/// <see cref="QuietKeysPerDay"/> quiet keys and <see cref="MarksPerDay"/> marks, so one kind never uses up another's,
+/// and automatic saves never the owner's marks; a day is a local date. One at a time: while a start or save runs
+/// (<see cref="Busy"/>) every trigger is busy, and a busy trigger uses up nothing. No clock, files or threads here:
+/// <see cref="TraceRecorder"/> calls it under its lock.
 /// </summary>
 public sealed class TraceTriggers
 {
-    public const int AutomaticPerDay = 6;
+    public const int BlackPerDay = 6;
+    public const int QuietKeysPerDay = 6;
     public const int MarksPerDay = 10;
 
     private readonly bool _on;
+    private readonly int[] _used = new int[3];
     private DateTime _day;
-    private int _automatic;
-    private int _marks;
 
     public TraceTriggers(bool traceOn) => _on = traceOn;
 
@@ -39,24 +40,29 @@ public sealed class TraceTriggers
         if (at.Date != _day)
         {
             _day = at.Date;
-            _automatic = 0;
-            _marks = 0;
+            Array.Clear(_used);
         }
-        if (reason == TraceReason.Mark)
+        var perDay = reason switch
         {
-            if (_marks >= MarksPerDay)
-                return TraceDecision.Limit;
-            _marks++;
-        }
-        else
-        {
-            if (_automatic >= AutomaticPerDay)
-                return TraceDecision.Limit;
-            _automatic++;
-        }
+            TraceReason.Black => BlackPerDay,
+            TraceReason.QuietKey => QuietKeysPerDay,
+            _ => MarksPerDay,
+        };
+        if (_used[(int)reason] >= perDay)
+            return TraceDecision.Limit;
+        _used[(int)reason]++;
         Busy = true;
         return TraceDecision.Save;
     }
+
+    /// <summary>
+    /// Why the quiet key trigger cannot work, or null when it can: it saves only while a video plays, and only the page
+    /// report script says so, which the app views get only with Video, Pages or Screen on. Written once at the start.
+    /// </summary>
+    public static string? QuietKeyProblem(bool traceOnQuietKey, bool video, bool pages, bool screen) =>
+        traceOnQuietKey && !video && !pages && !screen
+            ? "quiet key cannot work: it needs to know a video plays, which the page report gives only with Video, Pages or Screen on, and all three are off"
+            : null;
 
     /// <summary>
     /// A key-down at <paramref name="keyAt"/> is quiet when a video plays and no key came for at least
@@ -100,6 +106,15 @@ public sealed class BlackSpellSave
         return (_spell, wait > TimeSpan.Zero ? wait : TimeSpan.Zero);
     }
 
-    /// <summary>At the end of the wait: true when that spell is still black, so its trace is saved.</summary>
-    public bool Due(int spell) => _black && spell == _spell;
+    /// <summary>
+    /// At the end of the wait: <see cref="BlackDue.Save"/> when that spell is still black and the app in front plays a
+    /// video (<paramref name="videoPlaying"/>, a tick within the last 2 s): black while the sound goes on is the fault.
+    /// <see cref="BlackDue.NoVideo"/> when it is still black but nothing plays (a loading page or a fade), which spends
+    /// none of the day's saves; <see cref="BlackDue.None"/> when the picture came back or another spell began.
+    /// </summary>
+    public BlackDue Due(int spell, bool videoPlaying) =>
+        !_black || spell != _spell ? BlackDue.None : videoPlaying ? BlackDue.Save : BlackDue.NoVideo;
 }
+
+/// <summary>What <see cref="BlackSpellSave.Due"/> says at the end of a spell's wait.</summary>
+public enum BlackDue { None, Save, NoVideo }

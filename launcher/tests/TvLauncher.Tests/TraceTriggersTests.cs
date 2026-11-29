@@ -19,15 +19,18 @@ public sealed class TraceTriggersTests
     }
 
     [Fact]
-    public void Automatic_saves_stop_at_6_a_day()
+    public void Black_and_quiet_key_have_6_a_day_each()
     {
         var triggers = new TraceTriggers(traceOn: true);
 
-        var black = Run(triggers, TraceReason.Black, 4, Day);
-        var quiet = Run(triggers, TraceReason.QuietKey, 4, Day.AddHours(1));
+        var black = Run(triggers, TraceReason.Black, 7, Day);
+        var quiet = Run(triggers, TraceReason.QuietKey, 7, Day.AddHours(1));
 
-        Assert.All(black, d => Assert.Equal(TraceDecision.Save, d));
-        Assert.Equal([TraceDecision.Save, TraceDecision.Save, TraceDecision.Limit, TraceDecision.Limit], quiet);
+        Assert.Equal(TraceTriggers.BlackPerDay, black.Count(d => d == TraceDecision.Save));
+        Assert.Equal(TraceDecision.Limit, black[^1]);
+        Assert.Equal(TraceTriggers.QuietKeysPerDay, quiet.Count(d => d == TraceDecision.Save));
+        Assert.Equal(TraceDecision.Limit, quiet[^1]);
+        Assert.Equal((6, 6, 10), (TraceTriggers.BlackPerDay, TraceTriggers.QuietKeysPerDay, TraceTriggers.MarksPerDay));
     }
 
     [Fact]
@@ -48,6 +51,7 @@ public sealed class TraceTriggersTests
     {
         var triggers = new TraceTriggers(traceOn: true);
         Run(triggers, TraceReason.Black, 6, Day);
+        Run(triggers, TraceReason.QuietKey, 6, Day);
         Run(triggers, TraceReason.Mark, 10, Day);
         Assert.Equal(TraceDecision.Limit, triggers.Decide(TraceReason.QuietKey, Day.AddHours(3).AddMinutes(59)));
 
@@ -143,7 +147,7 @@ public sealed class TraceTriggersTests
 
         Assert.NotNull(due);
         Assert.Equal(TimeSpan.FromSeconds(1.5), due.Value.Wait);
-        Assert.True(save.Due(due.Value.Spell));
+        Assert.Equal(BlackDue.Save, save.Due(due.Value.Spell, videoPlaying: true));
     }
 
     [Fact]
@@ -166,7 +170,7 @@ public sealed class TraceTriggersTests
 
         Assert.Null(save.Changed(Back(since.AddSeconds(1.5), since), since.AddSeconds(1.5)));
 
-        Assert.False(save.Due(due.Spell));
+        Assert.Equal(BlackDue.None, save.Due(due.Spell, videoPlaying: true));
     }
 
     [Fact]
@@ -180,7 +184,30 @@ public sealed class TraceTriggersTests
 
         var current = save.Changed(Black(second), second.AddSeconds(0.5))!.Value;
 
-        Assert.False(save.Due(old.Spell));
-        Assert.True(save.Due(current.Spell));
+        Assert.Equal(BlackDue.None, save.Due(old.Spell, videoPlaying: true));
+        Assert.Equal(BlackDue.Save, save.Due(current.Spell, videoPlaying: true));
+    }
+
+    [Fact]
+    public void Black_with_no_video_playing_is_not_saved()
+    {
+        // A loading page or a fade between videos is black too, but not the fault: the picture goes while the sound plays.
+        var save = new BlackSpellSave();
+        var since = new DateTime(2026, 11, 29, 20, 0, 0, DateTimeKind.Utc);
+        var due = save.Changed(Black(since), since.AddSeconds(0.5))!.Value;
+
+        Assert.Equal(BlackDue.NoVideo, save.Due(due.Spell, videoPlaying: false));
+    }
+
+    [Fact]
+    public void Quiet_key_says_once_why_it_cannot_work_without_the_page_report()
+    {
+        var problem = TraceTriggers.QuietKeyProblem(traceOnQuietKey: true, video: false, pages: false, screen: false);
+
+        Assert.Equal("quiet key cannot work: it needs to know a video plays, which the page report gives only with Video, Pages or Screen on, and all three are off", problem);
+        Assert.Null(TraceTriggers.QuietKeyProblem(traceOnQuietKey: true, video: false, pages: false, screen: true));
+        Assert.Null(TraceTriggers.QuietKeyProblem(traceOnQuietKey: true, video: true, pages: false, screen: false));
+        Assert.Null(TraceTriggers.QuietKeyProblem(traceOnQuietKey: true, video: false, pages: true, screen: false));
+        Assert.Null(TraceTriggers.QuietKeyProblem(traceOnQuietKey: false, video: false, pages: false, screen: false));
     }
 }

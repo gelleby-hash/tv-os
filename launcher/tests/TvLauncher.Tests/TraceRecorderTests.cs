@@ -135,14 +135,14 @@ public sealed class TraceRecorderTests : IDisposable
     public async Task Limit_is_logged()
     {
         var recorder = Recorder();
-        for (var i = 0; i < TraceTriggers.AutomaticPerDay; i++)
+        for (var i = 0; i < TraceTriggers.BlackPerDay; i++)
             Assert.Equal("saved", await recorder.SaveAsync(TraceReason.Black));
 
-        var result = await recorder.SaveAsync(TraceReason.QuietKey);
+        var result = await recorder.SaveAsync(TraceReason.Black);
 
         Assert.Equal("limit", result);
-        Assert.Equal("limit (quiet-key)", Log()[^1]);
-        Assert.Equal(TraceTriggers.AutomaticPerDay, _tasks.Runs.Count);
+        Assert.Equal("limit (black)", Log()[^1]);
+        Assert.Equal(TraceTriggers.BlackPerDay, _tasks.Runs.Count);
     }
 
     [Fact]
@@ -216,6 +216,91 @@ public sealed class TraceRecorderTests : IDisposable
         Assert.Equal($"failed: no folder {_output} (set up with setup\\minipc-verbose-trace.ps1)", result);
         Assert.Empty(_tasks.Runs);
         Assert.StartsWith("failed to start: no folder ", Log()[0]);
+    }
+
+    [Fact]
+    public async Task A_late_answer_from_an_earlier_save_is_not_taken_for_this_one()
+    {
+        // The mark's answer names a black trace: an earlier save's, written after this one cleared the old answer.
+        _tasks.Answer = _ => "saved trace-20261129-195900-black.etl";
+        var recorder = Recorder();
+
+        var result = await recorder.SaveAsync(TraceReason.Mark);
+
+        Assert.Equal("failed: no answer from TvLauncherTraceSave in 60 s", result);
+        Assert.True(_time.Elapsed >= TraceRecorder.ResultWait);
+    }
+
+    [Fact]
+    public async Task An_answer_for_this_reason_with_a_failed_restart_is_taken()
+    {
+        _tasks.Answer = _ => "saved trace-20261129-200000-mark.etl; recording again failed: wpr exit 1";
+        var recorder = Recorder();
+
+        Assert.Equal("saved", await recorder.SaveAsync(TraceReason.Mark));
+    }
+
+    [Fact]
+    public async Task Cancel_at_the_stop_asks_the_save_task_and_does_not_wait_for_its_answer()
+    {
+        // The task never answers: the cancel is still done at once, as the launcher is closing.
+        _tasks.Answer = _ => null;
+        var recorder = Recorder();
+
+        await recorder.CancelAsync();
+
+        Assert.Equal([TraceRecorder.SaveTask], _tasks.Runs);
+        Assert.Equal([TraceRecorder.CancelRequest], _tasks.Requests);
+        Assert.Equal(TimeSpan.Zero, _time.Elapsed);
+        Assert.Equal(["asked to cancel the recording"], Log());
+    }
+
+    [Fact]
+    public async Task Cancel_at_the_start_with_Trace_off_asks_the_save_task()
+    {
+        var recorder = Recorder(traceOn: false);
+
+        await recorder.CancelAsync();
+
+        Assert.Equal([TraceRecorder.SaveTask], _tasks.Runs);
+        Assert.Equal([TraceRecorder.CancelRequest], _tasks.Requests);
+    }
+
+    [Fact]
+    public async Task Cancel_with_no_task_says_nothing()
+    {
+        _tasks.Missing = true;
+        var recorder = Recorder(traceOn: false);
+
+        await recorder.CancelAsync();
+
+        Assert.Equal([TraceRecorder.SaveTask], _tasks.Runs);
+        Assert.Empty(Log());
+    }
+
+    [Fact]
+    public async Task Cancel_after_a_missing_task_asks_windows_no_more()
+    {
+        _tasks.Missing = true;
+        var recorder = Recorder();
+        await recorder.StartAsync();
+
+        await recorder.CancelAsync();
+
+        Assert.Equal([TraceRecorder.StartTask], _tasks.Runs);
+    }
+
+    [Fact]
+    public async Task Cancel_without_the_administrators_folder_asks_nothing_and_writes_nothing()
+    {
+        Directory.Delete(_output);
+        var recorder = Recorder(traceOn: false);
+
+        await recorder.CancelAsync();
+
+        Assert.Empty(_tasks.Runs);
+        Assert.False(Directory.Exists(_requests));
+        Assert.Empty(Log());
     }
 
     [Fact]

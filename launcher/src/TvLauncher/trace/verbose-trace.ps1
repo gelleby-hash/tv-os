@@ -5,24 +5,26 @@
 # highest privileges (WPR needs them; the launcher has none):
 #   TvLauncherTraceStart  -Start  at each launcher start while Verbose.Trace is on
 #   TvLauncherTraceSave   -Save   when the launcher saw a black spell, a quiet key
-#                                 or a mark
+#                                 or a mark, or to cancel the recording
 #
 # -Start  cancels a recording left from before and starts the GPU,
 #         DesktopComposition and Video profiles (WPR keeps them in memory, so only
 #         about the last minute is kept).
 # -Save   reads the reason the launcher wrote to request.txt and accepts only
 #         black, quiet-key or mark; stops the recording into
-#         trace-<yyyyMMdd-HHmmss>-<reason>.etl; then starts it again.
+#         trace-<yyyyMMdd-HHmmss>-<reason>.etl; then starts it again. With
+#         cancel instead (the launcher closing with Trace on, or starting with
+#         it off), cancels the recording and does not start it again.
 # Each run answers in last-result.txt with one line: "recording",
 # "saved <file>" (with "; recording again failed: <why>" if the new start failed),
-# or "failed: <why>".
+# "cancelled", "nothing to cancel: <what wpr said>", or "failed: <why>".
 #
 # Everything this script writes goes to -Output, C:\ProgramData\TvLauncherTraces,
 # a folder of its own that the setup script gives to administrators (the launcher's user may only
 # read and delete its files), wpr's temporary files included (its tmp folder). The
 # launcher's own folder, <UserProfile>\AppData\Local\TvLauncher\verbose\traces, is
 # only read: request.txt, at most 16 bytes, never a link, compared with the three
-# reasons and nothing else. -UserProfile is fixed in the tasks by the setup script.
+# reasons and cancel, and nothing else. -UserProfile is fixed in the tasks by the setup script.
 #
 # What that protects against: files the launcher writes cannot steer this script.
 # It does run with the user's environment block (a task inherits it), so it reads
@@ -133,6 +135,12 @@ try {
     }
 
     $reason = Read-Reason
+    if ($reason -ceq 'cancel') {
+        # wpr also fails when nothing records, so a failure is said but is not an error.
+        $cancelled = Invoke-Wpr -cancel
+        if ($cancelled.Code -eq 0) { Write-Result 'cancelled' } else { Write-Result ('nothing to cancel: ' + (Get-WprFailure $cancelled)) }
+        exit 0
+    }
     if ($Reasons -cnotcontains $reason) {
         Write-Result 'failed: the request named no known reason'
         exit 1

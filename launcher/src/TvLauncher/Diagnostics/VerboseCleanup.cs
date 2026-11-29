@@ -12,6 +12,13 @@ public static class VerboseCleanup
     public const string ChromiumLogName = "chrome_debug.log";
 
     /// <summary>
+    /// The saved Windows traces' own cap, 20000 MB whatever <c>MaxMegabytes</c> says: a trace runs to hundreds of MB, and
+    /// a cap as small as the verbose folder's could delete a real black spell's trace for later marks (the box has some
+    /// 400 GB free). The age rule still applies.
+    /// </summary>
+    public const long TracesMaxBytes = 20000L * 1024 * 1024;
+
+    /// <summary>
     /// The Chromium log paths for each <c>WebView2-*</c> profile folder under <c>TvLauncher</c> (they may not exist): in the
     /// profile folder and in its <c>EBWebView</c> sub-folder, where WebView2 keeps the user data. Which one Chromium uses
     /// has not been seen on screen, so both are looked at.
@@ -32,14 +39,15 @@ public static class VerboseCleanup
 
     /// <summary>
     /// <see cref="Run"/> on the verbose folder, then on <paramref name="tracesFolder"/>, where the elevated task saves
-    /// the Windows traces outside it, with the same age rule and a cap of its own. The counts are added up. Only the
+    /// the Windows traces outside it, with the same age rule and its own cap, <paramref name="tracesMaxBytes"/> (the
+    /// launcher passes <see cref="TracesMaxBytes"/>). The counts are added up. Only the
     /// traces folder's own files: its <c>tmp</c> folder holds wpr's working files while it records.
     /// </summary>
     public static (int Files, long Bytes) RunWithTraces(string folder, IEnumerable<string> extraFiles, string tracesFolder,
-        int keepDays, long maxBytes, DateTime nowUtc, string? keep)
+        int keepDays, long maxBytes, long tracesMaxBytes, DateTime nowUtc, string? keep)
     {
         var (files, bytes) = Run(folder, extraFiles, keepDays, maxBytes, nowUtc, keep);
-        var (traces, traceBytes) = Run(tracesFolder, [], keepDays, maxBytes, nowUtc, null, SearchOption.TopDirectoryOnly);
+        var (traces, traceBytes) = Run(tracesFolder, [], keepDays, tracesMaxBytes, nowUtc, null, SearchOption.TopDirectoryOnly);
         return (files + traces, bytes + traceBytes);
     }
 

@@ -9,19 +9,19 @@ public sealed class ForegroundProbeTests
     {
         var log = new List<string>();
         var verbose = new List<string>();
-        var output = new ProbeOutput("front probe", "front", log.Add, verbose.Add, () => TimeSpan.FromSeconds(61));
+        var output = new ProbeOutput("front probe", log.Add, verbose.Add, () => TimeSpan.FromSeconds(61));
         output.CloseLog();
         output.Write("0.4 s, launcher");
 
         Assert.Equal(["front probe: stopped 61.0 s after the start, 0 change(s)"], log);
-        Assert.Equal(["front: 0.4 s, launcher"], verbose);
+        Assert.Equal(["0.4 s, launcher"], verbose);
     }
 
     [Fact]
     public void Normal_log_stops_at_40_lines_and_keeps_its_own_prefix()
     {
         var log = new List<string>();
-        var output = new ProbeOutput("front probe", "front", log.Add, null, () => TimeSpan.FromSeconds(2));
+        var output = new ProbeOutput("front probe", log.Add, null, () => TimeSpan.FromSeconds(2));
         for (var i = 0; i < 45; i++)
             output.Write("window " + i);
 
