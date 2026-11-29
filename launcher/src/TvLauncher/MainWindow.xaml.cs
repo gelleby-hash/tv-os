@@ -413,7 +413,7 @@ public partial class MainWindow : Window
     {
         var gain = entry.BoostGain is { } boost && _state.BoostOn ? boost : 1;
         var index = _config.Apps.ToList().FindIndex(a => a.Id == entry.Id);
-        var view = await WebAppView.CreateAsync(entry, Root, _dev, DevPortBase + index, gain, Log);
+        var view = await WebAppView.CreateAsync(entry, Root, _dev, DevPortBase + index, gain, Log, AppVerbose(entry.Id));
         view.PhoneMicStopped += () => _mic?.OnPageStopped();
         return view;
     }
@@ -493,7 +493,9 @@ public partial class MainWindow : Window
     {
         if (!IsHomePage(e.Source) || _bridge is null)
             return;
-        await _bridge.HandleAsync(e.WebMessageAsJson);
+        var json = e.WebMessageAsJson;
+        HomeMessageLog("in", json);
+        await _bridge.HandleAsync(json);
     }
 
     // Logs every change of the foreground window, and of the screens' mode and HDR state, for ForegroundProbe.WatchFor
@@ -790,7 +792,9 @@ public partial class MainWindow : Window
     {
         try
         {
-            _webView?.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(message));
+            var json = JsonSerializer.Serialize(message);
+            HomeMessageLog("out", json);
+            _webView?.CoreWebView2?.PostWebMessageAsJson(json);
         }
         catch (Exception ex)
         {
@@ -980,6 +984,30 @@ public partial class MainWindow : Window
         {
             Log("verbose: pointer part stopped: " + ex.Message);
         }
+    }
+
+    // The sink an app view writes its verbose lines to: part "page <id>" or "messages <id>", each only when its setting
+    // is on. Null (no verbose work in the view at all) when neither is.
+    private Action<string>? AppVerbose(string id)
+    {
+        var verbose = _verbose;
+        var settings = _config.Verbose;
+        if (verbose is null || !(settings.Pages || settings.Messages))
+            return null;
+        return line =>
+        {
+            var space = line.IndexOf(' ');
+            var kind = line[..space];
+            if (kind == "page" ? settings.Pages : kind == "messages" && settings.Messages)
+                verbose.Write(kind + " " + id, line[(space + 1)..]);
+        };
+    }
+
+    // Messages between the host and the home page, with the page's coordinates and addresses cut as for any app.
+    private void HomeMessageLog(string direction, string json)
+    {
+        if (_verbose is { } verbose && _config.Verbose.Messages)
+            verbose.Write("messages home", direction + " " + LogRedact.Message(json));
     }
 
     private void Log(string message) => _timing.Mark("log " + message);

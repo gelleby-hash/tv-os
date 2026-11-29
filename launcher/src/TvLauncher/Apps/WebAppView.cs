@@ -32,6 +32,7 @@ public sealed class WebAppView : IAppView
     private readonly AppEntry _entry;
     private readonly Panel _host;
     private readonly Action<string> _log;
+    private readonly ViewVerbose? _verbose;
     private readonly Grid _root;
     private readonly WebView2 _webView;
     private readonly TextBlock _failure;
@@ -42,8 +43,9 @@ public sealed class WebAppView : IAppView
     // Counts navigations started and pages loaded, so a failure that waits can tell nothing new happened.
     private int _navigations;
 
-    private WebAppView(AppEntry entry, Panel host, Action<string> log)
+    private WebAppView(AppEntry entry, Panel host, Action<string> log, ViewVerbose? verbose)
     {
+        _verbose = verbose;
         _entry = entry;
         _host = host;
         _log = log;
@@ -82,10 +84,11 @@ public sealed class WebAppView : IAppView
     /// WebView2 has not started within <see cref="StartTimeout"/>; on any failure the view is removed again.
     /// </summary>
     /// <param name="devPort">The remote debugging port this app opens under <paramref name="dev"/>; none otherwise.</param>
+    /// <param name="verbose">Receives the verbose lines tagged "page " or "messages "; null means no verbose handlers or DevTools subscriptions at all.</param>
     /// <param name="boostGain">The starting gain of the volume boost, used only when the entry has a <c>BoostGain</c>.</param>
-    public static async Task<WebAppView> CreateAsync(AppEntry entry, Panel host, bool dev, int devPort, double boostGain, Action<string> log)
+    public static async Task<WebAppView> CreateAsync(AppEntry entry, Panel host, bool dev, int devPort, double boostGain, Action<string> log, Action<string>? verbose = null)
     {
-        var view = new WebAppView(entry, host, log);
+        var view = new WebAppView(entry, host, log, ViewVerbose.Create(verbose));
         var start = view.StartAsync(dev, devPort, boostGain);
         try
         {
@@ -138,10 +141,13 @@ public sealed class WebAppView : IAppView
         if (_entry.PhoneMic)
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.PhoneMic);
         // ArrowNav asks for a real mouse move in a player that shows its controls only for one.
-        if (_entry.PhoneMic || _entry.ExitWhenEmpty is not null || _entry.ArrowNav)
+        if (_entry.PhoneMic || _entry.ExitWhenEmpty is not null || _entry.ArrowNav || _verbose is not null)
             core.WebMessageReceived += OnWebMessageReceived;
         if (_entry.BoostGain is not null)
             _boostScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.Boost(boostGain));
+
+        if (_verbose is not null)
+            await SubscribeConsoleAsync(core);
 
         core.Navigate(_entry.Url);
     }
@@ -190,9 +196,15 @@ public sealed class WebAppView : IAppView
         await PressKeyAsync(AppKey.Microphone);
     }
 
-    public void PostPhoneMicAudio(ReadOnlyMemory<byte> pcm) => Core.PostWebMessageAsJson(PhoneMicAudioMessage(pcm.Span));
+    public void PostPhoneMicAudio(ReadOnlyMemory<byte> pcm) => PostMessage(PhoneMicAudioMessage(pcm.Span));
 
-    public void EndPhoneMic() => Core.PostWebMessageAsJson(PhoneMicEndMessage);
+    public void EndPhoneMic() => PostMessage(PhoneMicEndMessage);
+
+    private void PostMessage(string json)
+    {
+        _verbose?.Message("out", json);
+        Core.PostWebMessageAsJson(json);
+    }
 
     public void GoBack() => Core.GoBack();
 
@@ -222,6 +234,7 @@ public sealed class WebAppView : IAppView
             return;
         }
         _root.Visibility = Visibility.Visible;
+        _verbose?.Page("view shown");
         if (!LoadFailed)
             _webView.Focus();
     }
@@ -239,6 +252,7 @@ public sealed class WebAppView : IAppView
         try
         {
             _root.Visibility = Visibility.Collapsed;
+            _verbose?.Page("view hidden");
         }
         catch (Exception ex)
         {
@@ -387,6 +401,7 @@ public sealed class WebAppView : IAppView
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
         _navigations++;
+        _verbose?.Page(ViewVerbose.NavigationStarted(e.Uri));
         if (IsWebAddress(e.Uri))
             return;
         e.Cancel = true;
@@ -402,6 +417,7 @@ public sealed class WebAppView : IAppView
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
+        _verbose?.Page(ViewVerbose.NavigationFinished(e.IsSuccess, e.WebErrorStatus.ToString(), e.HttpStatusCode));
         if (e.IsSuccess)
         {
             _navigations++;
@@ -472,6 +488,7 @@ public sealed class WebAppView : IAppView
             _log($"view {Id}: reading a page message failed: {ex.Message}");
             return;
         }
+        _verbose?.Message("in", json);
         if (IsPhoneMicStopped(json))
             PhoneMicStopped?.Invoke();
         else if (IsExitRequested(json))
@@ -497,9 +514,63 @@ public sealed class WebAppView : IAppView
         }
     }
 
+    // Console errors and warnings, from the page's own console and from the browser's log (blocked requests and the like).
+    private async Task SubscribeConsoleAsync(CoreWebView2 core)
+    {
+        try
+        {
+            core.GetDevToolsProtocolEventReceiver("Runtime.consoleAPICalled").DevToolsProtocolEventReceived += OnConsoleApi;
+            core.GetDevToolsProtocolEventReceiver("Log.entryAdded").DevToolsProtocolEventReceived += OnLogEntry;
+            await core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
+            await core.CallDevToolsProtocolMethodAsync("Log.enable", "{}");
+        }
+        catch (Exception ex)
+        {
+            _log($"view {Id}: console logging could not start: {ex.Message}");
+        }
+    }
+
+    private void OnConsoleApi(object? sender, CoreWebView2DevToolsProtocolEventReceivedEventArgs e)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(e.ParameterObjectAsJson);
+            var type = doc.RootElement.GetProperty("type").GetString();
+            if (type is not ("error" or "warning"))
+                return;
+            var parts = doc.RootElement.TryGetProperty("args", out var args)
+                ? args.EnumerateArray().Select(a => a.TryGetProperty("value", out var v) ? v.ToString() : a.TryGetProperty("description", out var d) ? d.GetString() : "").ToArray()
+                : [];
+            _verbose?.Page($"console {type}: {ViewVerbose.ConsoleText(string.Join(' ', parts))}");
+        }
+        catch (Exception)
+        {
+            // A console line that cannot be read is not worth a line of its own.
+        }
+    }
+
+    private void OnLogEntry(object? sender, CoreWebView2DevToolsProtocolEventReceivedEventArgs e)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(e.ParameterObjectAsJson);
+            var entry = doc.RootElement.GetProperty("entry");
+            var level = entry.GetProperty("level").GetString();
+            if (level is not ("error" or "warning"))
+                return;
+            var text = entry.TryGetProperty("text", out var t) ? t.GetString() : "";
+            _verbose?.Page($"log {level}: {ViewVerbose.ConsoleText(text)}");
+        }
+        catch (Exception)
+        {
+            // See OnConsoleApi.
+        }
+    }
+
     private void OnProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
     {
         _log($"view {Id}: WebView2 process failed: {e.ProcessFailedKind} {e.Reason}");
+        _verbose?.Page($"process failed: {e.ProcessFailedKind} {e.Reason}");
         if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
         {
             Reload();

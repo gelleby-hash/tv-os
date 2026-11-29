@@ -7,6 +7,66 @@ namespace TvLauncher.Tests;
 public sealed class WebAppViewTests
 {
     [Fact]
+    public void Verbose_null_adds_no_handlers()
+    {
+        Assert.Null(ViewVerbose.Create(null));
+        Assert.NotNull(ViewVerbose.Create(_ => { }));
+    }
+
+    [Fact]
+    public void Navigation_line_has_no_query_string()
+    {
+        var lines = new List<string>();
+        var verbose = ViewVerbose.Create(lines.Add)!;
+
+        verbose.Page(ViewVerbose.NavigationStarted("https://www.example.test/watch/1?token=secret#frag"));
+
+        var line = Assert.Single(lines);
+        Assert.Equal("page navigation started https://www.example.test/watch/1", line);
+    }
+
+    [Fact]
+    public void Messages_are_tagged_and_redacted()
+    {
+        var lines = new List<string>();
+        var verbose = ViewVerbose.Create(lines.Add)!;
+
+        verbose.Message("in", """{"type":"x","lat":51.5,"url":"https://a.test/p?q=1"}""");
+
+        var line = Assert.Single(lines);
+        Assert.StartsWith("messages in ", line);
+        Assert.DoesNotContain("51.5", line);
+        Assert.DoesNotContain("q=1", line);
+    }
+
+    [Fact]
+    public void Console_text_is_cut_and_addresses_lose_their_query()
+    {
+        var text = ViewVerbose.ConsoleText("failed https://a.test/x?id=7 " + new string('z', 400));
+
+        Assert.DoesNotContain("id=7", text);
+        Assert.Contains("https://a.test/x", text);
+        Assert.True(text.Length <= 303);
+    }
+
+    [Fact]
+    public void A_burst_is_limited_and_the_drop_is_reported_once()
+    {
+        var lines = new List<string>();
+        var now = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
+        var verbose = ViewVerbose.Create(lines.Add, () => now)!;
+
+        for (var i = 0; i < 25; i++)
+            verbose.Page("n " + i);
+        now = now.AddSeconds(2);
+        verbose.Page("later");
+
+        Assert.Equal(22, lines.Count);
+        Assert.Equal("page 5 lines dropped", lines[20]);
+        Assert.Equal("page later", lines[21]);
+    }
+
+    [Fact]
     public void KeyEvent_SpaceDown_TypesASpace()
     {
         var down = Parse(WebAppView.KeyEvent(AppKey.Space, down: true));
