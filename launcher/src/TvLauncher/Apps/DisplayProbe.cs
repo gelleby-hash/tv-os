@@ -16,30 +16,44 @@ namespace TvLauncher.Apps;
 public sealed class DisplayProbe : IDisposable
 {
     public static readonly TimeSpan CheckEvery = TimeSpan.FromMilliseconds(100);
-    public const int MaxLines = 40;
+    public const int MaxLines = ProbeOutput.MaxLines;
 
     private const int WM_DISPLAYCHANGE = 0x007E;
+    private const int WM_POWERBROADCAST = 0x0218;
+    private const int WM_DEVICECHANGE = 0x0219;
+    private const int PBT_POWERSETTINGCHANGE = 0x8013;
+    private const int DBT_DEVICEARRIVAL = 0x8000;
+    private const int DBT_DEVICEREMOVECOMPLETE = 0x8004;
+    private const int DBT_DEVTYP_DEVICEINTERFACE = 5;
+    private static readonly Guid ConsoleDisplayState = new("6fe69556-704a-47a0-8f24-c28d936fda47");
+    private static readonly Guid MonitorPowerOn = new("02731015-4510-4526-99e6-e5a17ebd1aea");
+    private static readonly Guid MonitorInterface = new("e6f07b5f-ee97-4a90-b076-33f57bf4eaa7");
 
     private readonly HwndSource? _source;
-    private readonly Func<TimeSpan> _sinceStart;
-    private readonly Action<string> _log;
+    private readonly ProbeOutput _out;
     private readonly DispatcherTimer _check;
+    private readonly List<IntPtr> _powerRegistrations = [];
+    private IntPtr _deviceRegistration;
     private string _last;
     private bool _watching = true;
-    private int _lines;
 
     /// <summary>A screen as the probe logs it. <paramref name="Color"/> is SDR, WCG or HDR, or why it was not read.</summary>
     public sealed record Screen(int Width, int Height, double Hz, string Color, int Bits);
 
-    /// <summary>Call on the UI thread.</summary>
-    public DisplayProbe(HwndSource? source, Func<TimeSpan> sinceStart, Action<string> log)
+    /// <summary>
+    /// Call on the UI thread. <paramref name="verbose"/>, when given, gets every line for the whole run, and the
+    /// probe then also asks Windows to report the screen's power state and monitors arriving and leaving.
+    /// <see cref="StopLog"/> stops only <paramref name="log"/> in that case.
+    /// </summary>
+    public DisplayProbe(HwndSource? source, Func<TimeSpan> sinceStart, Action<string> log, Action<string>? verbose = null)
     {
         _source = source;
-        _sinceStart = sinceStart;
-        _log = log;
+        _out = new ProbeOutput("display probe", "display", log, verbose, sinceStart);
         _last = Read();
-        _log("display probe: now " + _last);
+        _out.Now(_last);
         _source?.AddHook(OnMessage);
+        if (verbose != null)
+            RegisterWindowsNotices();
         _check = new DispatcherTimer { Interval = CheckEvery };
         _check.Tick += (_, _) => Check();
         _check.Start();
@@ -63,26 +77,101 @@ public sealed class DisplayProbe : IDisposable
         Write("screens " + now);
     }
 
+    /// <summary>What Windows' own screen power state value means: 0 off, 1 on, 2 dimmed.</summary>
+    internal static string PowerState(int value) => value switch { 0 => "off", 1 => "on", 2 => "dimmed", _ => "state " + value };
+
     private IntPtr OnMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WM_DISPLAYCHANGE && _watching)
+        if (!_watching)
+            return IntPtr.Zero;
+        try
         {
-            var size = lParam.ToInt64();
-            Write($"display change {size & 0xFFFF}x{(size >> 16) & 0xFFFF}, {wParam.ToInt64()} bits per pixel");
-            Check();
+            if (msg == WM_DISPLAYCHANGE)
+            {
+                var size = lParam.ToInt64();
+                Write($"display change {size & 0xFFFF}x{(size >> 16) & 0xFFFF}, {wParam.ToInt64()} bits per pixel");
+                Check();
+            }
+            else if (msg == WM_POWERBROADCAST && wParam.ToInt64() == PBT_POWERSETTINGCHANGE && lParam != IntPtr.Zero)
+            {
+                var setting = Marshal.PtrToStructure<NativeMethods.POWERBROADCAST_SETTING>(lParam);
+                if ((setting.PowerSetting == ConsoleDisplayState || setting.PowerSetting == MonitorPowerOn) && setting.DataLength >= 4)
+                    _out.VerboseOnly("windows says the screen is " + PowerState(Marshal.ReadInt32(lParam, Marshal.SizeOf<NativeMethods.POWERBROADCAST_SETTING>())));
+            }
+            else if (msg == WM_DEVICECHANGE && wParam.ToInt64() is DBT_DEVICEARRIVAL or DBT_DEVICEREMOVECOMPLETE
+                && lParam != IntPtr.Zero && Marshal.ReadInt32(lParam, 4) == DBT_DEVTYP_DEVICEINTERFACE
+                && new Guid(ReadClassGuid(lParam)) == MonitorInterface)
+            {
+                _out.VerboseOnly("monitor " + (wParam.ToInt64() == DBT_DEVICEARRIVAL ? "arrived" : "removed"));
+            }
+        }
+        catch (Exception e)
+        {
+            _out.VerboseOnly($"windows notice not read: {e.GetType().Name}");
         }
         return IntPtr.Zero;
     }
 
+    private static byte[] ReadClassGuid(IntPtr broadcast)
+    {
+        var bytes = new byte[16];
+        Marshal.Copy(broadcast + 12, bytes, 0, 16);
+        return bytes;
+    }
+
+    // Verbose only. A registration that fails is one line saying why; the probe goes on without that notice.
+    private void RegisterWindowsNotices()
+    {
+        if (_source is not { } source)
+            return;
+        foreach (var guid in new[] { ConsoleDisplayState, MonitorPowerOn })
+        {
+            var id = guid;
+            var handle = NativeMethods.RegisterPowerSettingNotification(source.Handle, ref id, NativeMethods.DEVICE_NOTIFY_WINDOW_HANDLE);
+            if (handle == IntPtr.Zero)
+                _out.VerboseOnly($"power notice {guid} not registered (error {Marshal.GetLastWin32Error()})");
+            else
+                _powerRegistrations.Add(handle);
+        }
+        var size = Marshal.SizeOf<NativeMethods.DEV_BROADCAST_DEVICEINTERFACE>();
+        var filter = Marshal.AllocHGlobal(size);
+        try
+        {
+            Marshal.StructureToPtr(new NativeMethods.DEV_BROADCAST_DEVICEINTERFACE
+            {
+                dbcc_size = size,
+                dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE,
+                dbcc_classguid = MonitorInterface,
+            }, filter, false);
+            _deviceRegistration = NativeMethods.RegisterDeviceNotification(source.Handle, filter, NativeMethods.DEVICE_NOTIFY_WINDOW_HANDLE);
+            if (_deviceRegistration == IntPtr.Zero)
+                _out.VerboseOnly($"monitor notice not registered (error {Marshal.GetLastWin32Error()})");
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(filter);
+        }
+    }
+
     private void Write(string what)
     {
-        _lines++;
-        _log($"display probe: {_sinceStart().TotalSeconds:0.0} s, {what}");
-        if (_lines >= MaxLines)
+        _out.Write(what);
+        if (_out.Finished)
             Dispose();
     }
 
-    /// <summary>Stops watching, with one line saying when. The owner calls it after the watch time.</summary>
+    /// <summary>
+    /// Stops writing to <c>launcher.log</c>, with one line saying when. The owner calls it after the watch time. With a
+    /// verbose sink the probe goes on for the whole run; without one it stops, as it always has.
+    /// </summary>
+    public void StopLog()
+    {
+        _out.CloseLog();
+        if (_out.Finished)
+            Dispose();
+    }
+
+    /// <summary>Stops watching altogether, with one line saying when to <c>launcher.log</c> if it is still open.</summary>
     public void Dispose()
     {
         if (!_watching)
@@ -90,7 +179,14 @@ public sealed class DisplayProbe : IDisposable
         _watching = false;
         _check.Stop();
         _source?.RemoveHook(OnMessage);
-        _log($"display probe: stopped {_sinceStart().TotalSeconds:0.0} s after the start, {_lines} change(s)");
+        foreach (var handle in _powerRegistrations)
+            NativeMethods.UnregisterPowerSettingNotification(handle);
+        _powerRegistrations.Clear();
+        if (_deviceRegistration != IntPtr.Zero)
+            NativeMethods.UnregisterDeviceNotification(_deviceRegistration);
+        _deviceRegistration = IntPtr.Zero;
+        _out.CloseLog();
+        _out.VerboseOnly("stopped");
     }
 
     /// <summary>The active screens now, as <see cref="Line"/> writes them, or why they could not be read.</summary>
@@ -204,6 +300,39 @@ public sealed class DisplayProbe : IDisposable
             public DEVICE_INFO_HEADER header;
             public uint value, colorEncoding, bitsPerColorChannel, activeColorMode;
         }
+
+        public const uint DEVICE_NOTIFY_WINDOW_HANDLE = 0;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POWERBROADCAST_SETTING
+        {
+            public Guid PowerSetting;
+            public uint DataLength;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DEV_BROADCAST_DEVICEINTERFACE
+        {
+            public int dbcc_size;
+            public int dbcc_devicetype;
+            public int dbcc_reserved;
+            public Guid dbcc_classguid;
+            public short dbcc_name;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr RegisterPowerSettingNotification(IntPtr recipient, ref Guid powerSetting, uint flags);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool UnregisterPowerSettingNotification(IntPtr handle);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr RegisterDeviceNotification(IntPtr recipient, IntPtr filter, uint flags);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool UnregisterDeviceNotification(IntPtr handle);
 
         [DllImport("user32.dll")]
         public static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPathArrayElements, out uint numModeInfoArrayElements);

@@ -16,29 +16,29 @@ public sealed class ForegroundProbe : IDisposable
 {
     public static readonly TimeSpan WatchFor = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan CheckEvery = TimeSpan.FromMilliseconds(100);
-    public const int MaxLines = 40;
+    public const int MaxLines = ProbeOutput.MaxLines;
 
     private readonly IntPtr _ours;
-    private readonly Func<TimeSpan> _sinceStart;
-    private readonly Action<string> _log;
+    private readonly ProbeOutput _out;
     private readonly NativeMethods.WinEventProc _callback;
     private readonly DispatcherTimer _check;
     private IntPtr _hook;
     private IntPtr _last;
     private bool _watching = true;
-    private int _lines;
 
-    /// <summary>Call on the UI thread: Windows sends the events to the thread that set the hook.</summary>
-    public ForegroundProbe(IntPtr ours, Func<TimeSpan> sinceStart, Action<string> log)
+    /// <summary>
+    /// Call on the UI thread: Windows sends the events to the thread that set the hook. <paramref name="verbose"/>,
+    /// when given, gets every line for the whole run; <see cref="StopLog"/> then stops only <paramref name="log"/>.
+    /// </summary>
+    public ForegroundProbe(IntPtr ours, Func<TimeSpan> sinceStart, Action<string> log, Action<string>? verbose = null)
     {
         _ours = ours;
-        _sinceStart = sinceStart;
-        _log = log;
+        _out = new ProbeOutput("front probe", "front", log, verbose, sinceStart);
         _callback = (_, _, hwnd, _, _, _, _) => Seen(hwnd);
         _hook = NativeMethods.SetWinEventHook(NativeMethods.EVENT_SYSTEM_FOREGROUND, NativeMethods.EVENT_SYSTEM_FOREGROUND,
             IntPtr.Zero, _callback, 0, 0, NativeMethods.WINEVENT_OUTOFCONTEXT);
         _last = NativeMethods.GetForegroundWindow();
-        _log("front probe: now " + Win32WindowSystem.Describe(_last, _ours)
+        _out.Now(Win32WindowSystem.Describe(_last, _ours)
             + (_hook == IntPtr.Zero ? "; no foreground event (SetWinEventHook failed), checking only" : ""));
         _check = new DispatcherTimer { Interval = CheckEvery };
         _check.Tick += (_, _) => Seen(NativeMethods.GetForegroundWindow());
@@ -50,13 +50,23 @@ public sealed class ForegroundProbe : IDisposable
         if (!_watching || hwnd == _last)
             return;
         _last = hwnd;
-        _lines++;
-        _log($"front probe: {_sinceStart().TotalSeconds:0.0} s, " + Win32WindowSystem.Describe(hwnd, _ours));
-        if (_lines >= MaxLines)
+        _out.Write(Win32WindowSystem.Describe(hwnd, _ours));
+        if (_out.Finished)
             Dispose();
     }
 
-    /// <summary>Stops watching, with one line saying when. The owner calls it <see cref="WatchFor"/> after the start.</summary>
+    /// <summary>
+    /// Stops writing to <c>launcher.log</c>, with one line saying when. The owner calls it <see cref="WatchFor"/> after
+    /// the start. With a verbose sink the probe goes on for the whole run; without one it stops, as it always has.
+    /// </summary>
+    public void StopLog()
+    {
+        _out.CloseLog();
+        if (_out.Finished)
+            Dispose();
+    }
+
+    /// <summary>Stops watching altogether, with one line saying when to <c>launcher.log</c> if it is still open.</summary>
     public void Dispose()
     {
         if (!_watching)
@@ -66,7 +76,8 @@ public sealed class ForegroundProbe : IDisposable
         if (_hook != IntPtr.Zero)
             NativeMethods.UnhookWinEvent(_hook);
         _hook = IntPtr.Zero;
-        _log($"front probe: stopped {_sinceStart().TotalSeconds:0.0} s after the start, {_lines} change(s)");
+        _out.CloseLog();
+        _out.VerboseOnly("stopped");
     }
 
     private static class NativeMethods

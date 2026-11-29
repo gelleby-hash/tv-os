@@ -34,6 +34,47 @@ public sealed class DisplayProbeTests
         Assert.Equal("no active display", DisplayProbe.Line([]));
     }
 
+    [Theory]
+    [InlineData(0, "off")]
+    [InlineData(1, "on")]
+    [InlineData(2, "dimmed")]
+    [InlineData(7, "state 7")]
+    public void PowerState_names_the_values(int value, string name)
+    {
+        Assert.Equal(name, DisplayProbe.PowerState(value));
+    }
+
+    [Fact]
+    public void Verbose_sink_gets_lines_after_60_s()
+    {
+        var log = new List<string>();
+        var verbose = new List<string>();
+        var elapsed = TimeSpan.FromSeconds(1);
+        var output = new ProbeOutput("display probe", "display", log.Add, verbose.Add, () => elapsed);
+        output.Write("screens a");
+        elapsed = TimeSpan.FromSeconds(60);
+        output.CloseLog();
+        elapsed = TimeSpan.FromSeconds(75);
+        output.Write("screens b");
+
+        Assert.Equal(["display probe: 1.0 s, screens a", "display probe: stopped 60.0 s after the start, 1 change(s)"], log);
+        Assert.Equal(["display: screens a", "display: screens b"], verbose);
+        Assert.False(output.Finished);
+    }
+
+    [Fact]
+    public void Normal_log_stops_at_60_s_and_40_lines()
+    {
+        var log = new List<string>();
+        var output = new ProbeOutput("display probe", "display", log.Add, null, () => TimeSpan.FromSeconds(2));
+        for (var i = 0; i < 50; i++)
+            output.Write("screens " + i);
+
+        Assert.Equal(ProbeOutput.MaxLines + 1, log.Count);
+        Assert.StartsWith("display probe: stopped", log[^1]);
+        Assert.True(output.Finished);
+    }
+
     [Fact]
     public void Read_ThisPc_GivesALineWithoutThrowing()
     {

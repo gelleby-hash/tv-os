@@ -501,14 +501,19 @@ public partial class MainWindow : Window
     private void WatchTheFront()
     {
         var hwnd = new WindowInteropHelper(this).Handle;
-        var probe = _probe = new ForegroundProbe(hwnd, () => _sinceStart.Elapsed, Log);
-        var display = _displayProbe = new DisplayProbe(HwndSource.FromHwnd(hwnd), () => _sinceStart.Elapsed, Log);
+        // With Verbose.Front or Verbose.Display on, the probe goes on for the whole run, writing only to the verbose log
+        // after the watch time; launcher.log gets what it always got.
+        var verbose = _verbose;
+        var verboseFront = verbose != null && _config.Verbose.Front ? (Action<string>)(text => verbose.Write("front", text)) : null;
+        var verboseDisplay = verbose != null && _config.Verbose.Display ? (Action<string>)(text => verbose.Write("display", text)) : null;
+        var probe = _probe = new ForegroundProbe(hwnd, () => _sinceStart.Elapsed, Log, verboseFront);
+        var display = _displayProbe = new DisplayProbe(HwndSource.FromHwnd(hwnd), () => _sinceStart.Elapsed, Log, verboseDisplay);
         var timer = new DispatcherTimer { Interval = ForegroundProbe.WatchFor - _sinceStart.Elapsed is var left && left > TimeSpan.FromSeconds(1) ? left : TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            probe.Dispose();
-            display.Dispose();
+            probe.StopLog();
+            display.StopLog();
         };
         timer.Start();
     }
