@@ -172,7 +172,8 @@ internal static class PageScripts
             if (!webview || typeof webview.postMessage !== 'function') return;
             const mark = Symbol.for('tvVerbose.report');
             if (window[mark]) return;
-            window[mark] = true;
+            const state = {};
+            window[mark] = state;
 
             const post = (kind, fields) => {
               try { webview.postMessage({ tvVerbose: Object.assign({ kind: kind }, fields) }); } catch (err) { }
@@ -183,6 +184,7 @@ internal static class PageScripts
             const ids = new WeakMap();
             const live = new Set();
             const idOf = (v) => { let i = ids.get(v); if (i === undefined) { i = next++; ids.set(v, i); } return i; };
+            state.liveCount = () => live.size;
             let timer = null;
 
             const tick = () => {
@@ -193,6 +195,7 @@ internal static class PageScripts
                 if (!playing) { clearInterval(timer); timer = null; return; }
                 live.forEach((v) => {
                   try {
+                    if (v.paused || v.ended) return;
                     let shown = null, dropped = null;
                     try {
                       const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null;
@@ -212,7 +215,10 @@ internal static class PageScripts
               try {
                 const v = e && e.target;
                 if (!v || v.tagName !== 'VIDEO') return;
-                live.add(v);
+                live.forEach((x) => { if (x.isConnected === false) live.delete(x); });
+                // Held only while it plays, so a video that never plays or is replaced is not kept alive.
+                if (e.type === 'play' || e.type === 'playing') live.add(v);
+                else if (e.type === 'pause' || e.type === 'emptied' || e.type === 'ended') live.delete(v);
                 const fields = { event: e.type, index: idOf(v), time: num(v.currentTime, 10), w: num(v.videoWidth, 1), h: num(v.videoHeight, 1) };
                 if (e.type === 'error') fields.code = num(v.error && v.error.code, 1);
                 post('video', fields);

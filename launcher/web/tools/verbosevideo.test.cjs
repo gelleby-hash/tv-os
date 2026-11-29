@@ -191,3 +191,48 @@ test('survives_a_video_that_throws', () => {
   assert.doesNotThrow(() => f.fire('play', null));
   assert.doesNotThrow(() => f.fire('play', { tagName: 'DIV' }));
 });
+
+test('ticks only the playing video, one message a second', () => {
+  const f = fakePage();
+  f.run();
+  const playing = fakeVideo();
+  const advert = fakeVideo();
+  f.fire('playing', playing);
+  f.fire('playing', advert);
+  advert.paused = true;
+  f.posted.length = 0;
+  f.live()[0].fn();
+  assert.equal(f.posted.length, 1);
+  assert.equal(f.posted[0].tvVerbose.index, 0);
+  playing.ended = true;
+  advert.paused = false;
+  f.posted.length = 0;
+  f.live()[0].fn();
+  assert.deepEqual(f.posted.map(p => p.tvVerbose.index), [1], 'an ended video is not ticked either');
+});
+
+test('never holds a video that is not playing or is detached', () => {
+  const f = fakePage();
+  f.run();
+  const count = () => vm.runInContext("window[Symbol.for('tvVerbose.report')].liveCount()", f.ctx);
+  const broken = fakeVideo();
+  f.fire('error', broken);
+  f.fire('waiting', broken);
+  f.fire('resize', broken);
+  assert.equal(count(), 0, 'events other than play do not hold a video');
+  const v = fakeVideo();
+  f.fire('play', v);
+  assert.equal(count(), 1);
+  f.fire('pause', v);
+  assert.equal(count(), 0, 'pause releases it');
+  f.fire('play', v);
+  f.fire('ended', v);
+  assert.equal(count(), 0, 'ended releases it');
+  f.fire('playing', v);
+  f.fire('emptied', v);
+  assert.equal(count(), 0, 'emptied releases it');
+  f.fire('playing', v);
+  v.isConnected = false;
+  f.fire('error', fakeVideo());
+  assert.equal(count(), 0, 'a detached video is pruned on the next event');
+});
