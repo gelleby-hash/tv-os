@@ -222,7 +222,7 @@ public sealed class TraceRecorderTests : IDisposable
     public void The_administrators_folder_is_under_ProgramData()
     {
         Assert.Equal(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "TvLauncher", "traces"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "TvLauncherTraces"),
             TraceRecorder.OutputFolder);
     }
 

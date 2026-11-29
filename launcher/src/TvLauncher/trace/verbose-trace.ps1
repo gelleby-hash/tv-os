@@ -17,8 +17,8 @@
 # "saved <file>" (with "; recording again failed: <why>" if the new start failed),
 # or "failed: <why>".
 #
-# Everything this script writes goes to -Output, C:\ProgramData\TvLauncher\traces,
-# a folder the setup script gives to administrators (the launcher's user may only
+# Everything this script writes goes to -Output, C:\ProgramData\TvLauncherTraces,
+# a folder of its own that the setup script gives to administrators (the launcher's user may only
 # read and delete its files), wpr's temporary files included (its tmp folder). The
 # launcher's own folder, <UserProfile>\AppData\Local\TvLauncher\verbose\traces, is
 # only read: request.txt, at most 16 bytes, never a link, compared with the three
@@ -33,7 +33,7 @@ param(
     [switch]$Start,
     [switch]$Save,
     [Parameter(Mandatory)][string]$UserProfile,
-    [string]$Output = 'C:\ProgramData\TvLauncher\traces'
+    [string]$Output = 'C:\ProgramData\TvLauncherTraces'
 )
 
 # First, before any command: the user's Documents modules folder comes first on the

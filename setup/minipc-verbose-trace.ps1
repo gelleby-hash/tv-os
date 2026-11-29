@@ -15,23 +15,25 @@
 #   TvLauncherTraceStart  verbose-trace.ps1 -Start: a recording kept in memory,
 #                         started by the launcher at its start while Trace is on
 #   TvLauncherTraceSave   verbose-trace.ps1 -Save: saves it to
-#                         C:\ProgramData\TvLauncher\traces and starts it again
+#                         C:\ProgramData\TvLauncherTraces and starts it again
 # Both run C:\Program Files\TvLauncher\trace\verbose-trace.ps1 (deployed with the
 # launcher, writable by administrators only), with no trigger of their own, as
 # 'Mini pc' whether signed in or not and without a stored password (S4U), so no
 # window ever opens on the TV. The profile of 'Mini pc' is fixed in the tasks
 # here; the trace script only reads the launcher's request from it.
 #
-# The tasks write only to C:\ProgramData\TvLauncher\traces (wpr's temporary files
-# to its tmp folder), which this script makes and gives to administrators: owner
-# Administrators, not inheriting, SYSTEM and Administrators full control, and
-# 'Mini pc' only listing it and its folders and reading and deleting its files
-# (the launcher reads the answer and deletes old traces). 'Mini pc' can create
-# nothing there. The folder above it, C:\ProgramData\TvLauncher, is only checked:
-# if anyone but SYSTEM, Administrators or TrustedInstaller owns it or may delete,
-# write in or change the permissions of it, this script stops and changes nothing
-# (launcher.json lives there; its permissions are the owner's call). When it is
-# missing, it is made like the traces folder, without the delete right.
+# The tasks write only to C:\ProgramData\TvLauncherTraces (wpr's temporary files
+# to its tmp folder), a folder of its own that this script makes and gives to
+# administrators: owner Administrators, not inheriting, SYSTEM and Administrators
+# full control, and 'Mini pc' only listing it and its folders and reading and
+# deleting its files (the launcher reads the answer and deletes old traces).
+# 'Mini pc' can create nothing there. C:\ProgramData itself is only checked: if it
+# is owned by anyone but SYSTEM, Administrators or TrustedInstaller, or anyone
+# else may delete it or what is in it, or change its permissions or owner, this
+# script stops and changes nothing. Windows lets Users create files and folders
+# in C:\ProgramData; that is expected, as they cannot remove or replace a folder
+# they do not own and may not delete. C:\ProgramData\TvLauncher (launcher.json)
+# is neither checked nor touched.
 #
 # What that protects against: files the launcher writes cannot steer the elevated
 # script. It does run with the user's environment block (a task inherits it), so
@@ -56,7 +58,7 @@ $ErrorActionPreference = 'Stop'
 $ExpectedComputer = 'NUCBOX_M6ULTRA'
 $FamilyUser = 'Mini pc'
 $TraceScript = 'C:\Program Files\TvLauncher\trace\verbose-trace.ps1'
-$Traces = 'C:\ProgramData\TvLauncher\traces'
+$Traces = 'C:\ProgramData\TvLauncherTraces'
 $PowerShell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $Wpr = Join-Path ([Environment]::SystemDirectory) 'wpr.exe'
 $Tasks = [ordered]@{ 'TvLauncherTraceStart' = '-Start'; 'TvLauncherTraceSave' = '-Save' }
@@ -123,8 +125,8 @@ if (-not (Test-Path -LiteralPath $Wpr)) {
 function New-Sid([string]$Value) { New-Object Security.Principal.SecurityIdentifier($Value) }
 
 # Owner Administrators, not inheriting, SYSTEM and Administrators full control; 'Mini pc' lists the folder and its
-# subfolders (no making files or folders in them) and reads its files, and deletes them too with -FilesDeletable.
-function New-AdminsAcl([switch]$FilesDeletable) {
+# subfolders (no making files or folders in them) and reads and deletes its files.
+function New-TracesAcl {
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetOwner((New-Sid $AdminsSid))
     $acl.SetAccessRuleProtection($true, $false)
@@ -132,12 +134,9 @@ function New-AdminsAcl([switch]$FilesDeletable) {
         $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Sid $s), 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
     }
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Sid $familySid), 'ReadAndExecute', 'ContainerInherit', 'None', 'Allow')))
-    $fileRights = if ($FilesDeletable) { 'Read, Delete' } else { 'Read' }
-    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Sid $familySid), $fileRights, 'ObjectInherit', 'InheritOnly', 'Allow')))
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Sid $familySid), 'Read, Delete', 'ObjectInherit', 'InheritOnly', 'Allow')))
     $acl
 }
-
-function New-TracesAcl { New-AdminsAcl -FilesDeletable }
 
 # Owner, protection and every rule by SID, as one text to compare.
 function Get-AclSummary($Acl) {
@@ -154,25 +153,25 @@ function Get-SidName([string]$Sid) {
 
 # ---- the folder above it ----
 
-# Whoever may delete, rename or write in C:\ProgramData\TvLauncher could swap the traces folder for a link while a
-# task runs. That folder is only checked (the launcher's config, launcher.json, lives there, so its permissions are the
-# owner's call), or made when it is missing.
+# Whoever may delete C:\ProgramData or what is in it, or change its permissions or owner, could swap the traces
+# folder for a link while a task writes. It is only checked, never changed.
 $Parent = Split-Path $Traces -Parent
 $TrustedInstallerSid = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
 $CreatorOwnerSid = 'S-1-3-0'
-# Delete, delete subfolders and files, change permissions, take ownership, create files, create folders, and the
-# generic all and generic write rights that hold them.
-$RiskyRights = 0x10000 -bor 0x40 -bor 0x40000 -bor 0x80000 -bor 0x2 -bor 0x4 -bor 0x10000000 -bor 0x40000000
+# Delete, delete subfolders and files, change permissions, take ownership, and generic all. Creating files and
+# folders is not among them: Windows gives Users that on C:\ProgramData, and it removes or replaces nothing.
+$RiskyRights = 0x10000 -bor 0x40 -bor 0x40000 -bor 0x80000 -bor 0x10000000
 
-# What lets someone other than SYSTEM, Administrators and TrustedInstaller change the folder; nothing when none can.
+# What lets someone other than SYSTEM, Administrators and TrustedInstaller remove or replace what is in the folder.
 function Get-ParentProblems($Acl) {
     $owner = $Acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
-    if ($owner -notin $AdminsSid, $SystemSid) { 'owned by {0}' -f (Get-SidName $owner) }
+    if ($owner -notin $AdminsSid, $SystemSid, $TrustedInstallerSid) { 'owned by {0}' -f (Get-SidName $owner) }
     foreach ($rule in $Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         $sid = $rule.IdentityReference.Value
         if ("$($rule.AccessControlType)" -ne 'Allow' -or $sid -in $SystemSid, $AdminsSid, $TrustedInstallerSid) { continue }
-        # A rule only for what is inside gives nothing on the folder itself. CREATOR OWNER rules give rights only on
-        # what someone creates in it, and anyone who could create there is already refused below.
+        # A rule only for what is inside gives nothing on the folder itself, and the traces folder inherits nothing.
+        # CREATOR OWNER rules give rights only on what someone creates in it, never on the traces folder this script
+        # makes (owner Administrators).
         if ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
         if ($sid -eq $CreatorOwnerSid) { continue }
         $risky = [int]$rule.FileSystemRights -band $RiskyRights
@@ -182,33 +181,17 @@ function Get-ParentProblems($Acl) {
 
 $changes = 0
 $parentItem = Get-Item -LiteralPath $Parent -Force -ErrorAction SilentlyContinue
-if ($parentItem) {
-    $problems = @()
-    if ($parentItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { $problems += 'it is a link (a junction or a symbolic link)' }
-    else { $problems += @(Get-ParentProblems (Get-Acl -LiteralPath $Parent)) }
-    if ($problems) {
-        Write-Host ("{0} can be changed by others than administrators, so the traces folder in it could be swapped for a link while a task writes:" -f $Parent)
-        foreach ($p in $problems) { Write-Host ("  {0}" -f $p) }
-        Write-Host 'The launcher''s config (launcher.json) is in that folder too, so changing its permissions is the owner''s call.'
-        Write-Host 'Nothing was changed.'
-        exit 1
-    }
-    Write-Host ("The folder {0} can be changed by administrators only; good." -f $Parent)
-} else {
-    $changes++
-    $verb = if ($WhatIf) { 'Would' } else { 'Going to' }
-    Write-Host ("{0} create the folder {1}:" -f $verb, $Parent)
-    Write-Host '  owner Administrators, not inheriting; SYSTEM and Administrators full control;'
-    Write-Host ("  '{0}' lists it and its folders and reads its files, nothing more" -f $FamilyUser)
-    if (-not $WhatIf) {
-        $parentAcl = New-AdminsAcl
-        New-Item -ItemType Directory -Path $Parent -Force | Out-Null
-        Set-Acl -LiteralPath $Parent -AclObject $parentAcl
-        $stored = Get-AclSummary (Get-Acl -LiteralPath $Parent)
-        if ($stored -ne (Get-AclSummary $parentAcl)) { throw ("The folder {0} was made but Windows stores other permissions: {1}" -f $Parent, $stored) }
-        Write-Host ("  stored: {0}" -f $stored)
-    }
+$problems = @()
+if (-not $parentItem) { $problems += 'it is not there' }
+elseif ($parentItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { $problems += 'it is a link (a junction or a symbolic link)' }
+else { $problems += @(Get-ParentProblems (Get-Acl -LiteralPath $Parent)) }
+if ($problems) {
+    Write-Host ("{0} lets others than administrators remove or replace what is in it, so the traces folder could be swapped for a link while a task writes:" -f $Parent)
+    foreach ($p in $problems) { Write-Host ("  {0}" -f $p) }
+    Write-Host 'Its permissions are the owner''s call. Nothing was changed.'
+    exit 1
 }
+Write-Host ("Only administrators can remove or replace what is in {0}; good." -f $Parent)
 
 # ---- the traces folder and its tmp folder ----
 

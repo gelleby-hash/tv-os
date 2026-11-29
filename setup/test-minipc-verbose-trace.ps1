@@ -1,10 +1,10 @@
 # Tests minipc-verbose-trace.ps1 and the trace script it sets up
 # (launcher\src\TvLauncher\trace\verbose-trace.ps1) on any PC, without admin
-# rights and without changing the machine: the Task Scheduler, the traces
-# folder's permissions and wpr are replaced by fakes. Aliases outrank functions
-# and cmdlets in PowerShell, so the fakes win even over the scripts' own
-# functions. The trace script's scenarios work in folders under TEMP standing in
-# for the user profile and for C:\ProgramData\TvLauncher\traces.
+# rights and without changing the machine: the Task Scheduler, the folders'
+# permissions and wpr are replaced by fakes. Aliases outrank functions and
+# cmdlets in PowerShell, so the fakes win even over the scripts' own functions.
+# The trace script's scenarios work in folders under TEMP standing in for the
+# user profile and for C:\ProgramData\TvLauncherTraces.
 #
 #   powershell -ExecutionPolicy Bypass -File .\test-minipc-verbose-trace.ps1
 #
@@ -15,19 +15,22 @@ param([string]$Scenario)
 $Setup = Join-Path $PSScriptRoot 'minipc-verbose-trace.ps1'
 $TraceScript = Join-Path $PSScriptRoot '..\launcher\src\TvLauncher\trace\verbose-trace.ps1'
 $Run = 'C:\Program Files\TvLauncher\trace\verbose-trace.ps1'
-$Traces = 'C:\ProgramData\TvLauncher\traces'
+$Traces = 'C:\ProgramData\TvLauncherTraces'
 $PowerShellExe = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $StartArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$Run`" -Start -UserProfile `"C:\Users\Mini pc`""
 $SaveArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$Run`" -Save -UserProfile `"C:\Users\Mini pc`""
 # A made-up SID standing in for 'Mini pc'.
 $Sid = 'S-1-5-21-1000-2000-3000-1001'
-$Parent = 'C:\ProgramData\TvLauncher'
-$Tmp = 'C:\ProgramData\TvLauncher\traces\tmp'
+$Parent = 'C:\ProgramData'
+$Tmp = 'C:\ProgramData\TvLauncherTraces\tmp'
 # The traces folder as the setup script must set it: owner Administrators, protected, SYSTEM and Administrators full
 # control, the user listing it and its folders (ReadAndExecute, container inherit) and reading and deleting files
-# (inherit only). The folder above it, when the script makes it, the same without the delete right.
+# (inherit only).
 $AclParts = @('O:BA', 'D:P', '(A;OICI;FA;;;SY)', '(A;OICI;FA;;;BA)', "(A;CI;0x1200a9;;;$Sid)", "(A;OIIO;0x130089;;;$Sid)")
-$ParentAclParts = @('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', "(A;CI;0x1200a9;;;$Sid)(A;OIIO;FR;;;$Sid)")
+$ParentFine = "Only administrators can remove or replace what is in $Parent; good."
+$ParentRefused = "$Parent lets others than administrators remove or replace what is in it"
+# Never checked or touched: the launcher's own folder, where launcher.json lives.
+$LauncherFolder = 'C:\ProgramData\TvLauncher\'
 
 $Scenarios = [ordered]@{
     # name              = expected exit code, text that must appear, text that must not appear,
@@ -39,38 +42,42 @@ $Scenarios = [ordered]@{
                              Must = @('elevated')
                              MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl') }
     'whatif'            = @{ Exit = 0
-                             Must = @("Would create the folder $Traces", "Would create the task 'TvLauncherTraceStart'", "Would create the task 'TvLauncherTraceSave'",
+                             Must = @($ParentFine, "Would create the folder $Traces", "Would create the task 'TvLauncherTraceStart'", "Would create the task 'TvLauncherTraceSave'",
                                       "runs $PowerShellExe $StartArgs", "runs $PowerShellExe $SaveArgs",
                                       "Would create the folder $Tmp", 'highest privileges', 'Nothing was changed', '4 item(s) would change')
-                             MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl', '[fake] New-Item', 'DONE') }
+                             MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl', '[fake] New-Item', 'DONE', $LauncherFolder) }
     'creates'           = @{ Exit = 0
-                             Must = @("The folder $Parent can be changed by administrators only", "[fake] New-Item $Traces", "[fake] Set-Acl $Traces") + $AclParts + @(
+                             Must = @($ParentFine, "[fake] New-Item $Traces", "[fake] Set-Acl $Traces") + $AclParts + @(
                                       "[fake] New-Item $Tmp",
                                       "[fake] Register-ScheduledTask TvLauncherTraceStart: $PowerShellExe $StartArgs; Mini pc, S4U, Highest; 0 triggers",
                                       "[fake] Register-ScheduledTask TvLauncherTraceSave: $PowerShellExe $SaveArgs; Mini pc, S4U, Highest; 0 triggers",
                                       'stored:', '4 item(s) changed', 'DONE')
-                             MustNot = @('[fake] Unregister', 'Warning')
+                             MustNot = @('[fake] Unregister', 'Warning', $LauncherFolder)
                              Count = @{ '[fake] Register-ScheduledTask' = 2; '[fake] Set-Acl' = 1; '[fake] New-Item' = 2 }
                              Order = '(?s)Set-Acl.*New-Item .*\\tmp.*TvLauncherTraceStart.*TvLauncherTraceSave' }
-    # A PC where C:\ProgramData\TvLauncher is not there yet: made like the traces folder, without the delete right.
-    'creates-parent'    = @{ Exit = 0
-                             Must = @("Going to create the folder $Parent", "[fake] New-Item $Parent", "[fake] Set-Acl $Parent") + $ParentAclParts + @('5 item(s) changed', 'DONE')
-                             Count = @{ '[fake] Set-Acl' = 2 }
-                             Order = '(?s)Set-Acl C:\\ProgramData\\TvLauncher:.*Set-Acl C:\\ProgramData\\TvLauncher\\traces:' }
-    # Windows' own ProgramData rules: Users may create files and folders in it (a CREATOR OWNER rule as well).
-    'parent-users-write' = @{ Exit = 1
-                             Must = @("$Parent can be changed by others than administrators", 'BUILTIN\Users (S-1-5-32-545) may', 'CreateFiles', 'AppendData',
-                                      'owner''s call', 'Nothing was changed')
-                             MustNot = @('[fake] Set-Acl', '[fake] New-Item', '[fake] Register', 'CREATOR OWNER', 'DONE') }
+    # Windows' own C:\ProgramData rules (icacls on the dev PC, 2026-11-29): Users may create files and folders in it,
+    # BUILTIN\Users:(CI)(WD,AD,WEA,WA), and CREATOR OWNER has full control of what each creates. Allowed.
+    'parent-windows-default' = @{ Exit = 0
+                             Must = @($ParentFine, "[fake] Set-Acl $Traces", 'DONE')
+                             MustNot = @($ParentRefused, 'CREATOR OWNER') }
+    'parent-users-delete-child' = @{ Exit = 1
+                             Must = @($ParentRefused, 'BUILTIN\Users (S-1-5-32-545) may DeleteSubdirectoriesAndFiles', 'owner''s call', 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] New-Item', '[fake] Register', 'DONE') }
+    'parent-user-deletes' = @{ Exit = 1
+                             Must = @($ParentRefused, "$Sid may Delete", 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
+    'parent-user-changes-permissions' = @{ Exit = 1
+                             Must = @($ParentRefused, "$Sid may ChangePermissions, TakeOwnership", 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
     'parent-owned-by-user' = @{ Exit = 1
                              Must = @("owned by $Sid", 'Nothing was changed')
-                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
-    'parent-user-deletes' = @{ Exit = 1
-                             Must = @("$Sid may", 'DeleteSubdirectoriesAndFiles', 'Nothing was changed')
                              MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
     'parent-is-link'    = @{ Exit = 1
                              Must = @('it is a link', 'Nothing was changed')
                              MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
+    'parent-missing'    = @{ Exit = 1
+                             Must = @('it is not there', 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] New-Item', '[fake] Register', 'DONE') }
     'second-run'        = @{ Exit = 0
                              Must = @("The folder $Traces is already set up; unchanged.", "The folder $Tmp is already there; unchanged.",
                                       "The task 'TvLauncherTraceStart' is already set up; unchanged.",
@@ -282,19 +289,23 @@ function New-InheritedAcl {
     $acl
 }
 
-# C:\ProgramData\TvLauncher as it may be found. Safe: only administrators can change it (Users read, a CREATOR OWNER
-# rule for what is created inside, TrustedInstaller full control).
-function New-ParentAcl([string]$Kind = 'safe') {
+# C:\ProgramData as it may be found. Windows' own rules (icacls C:\ProgramData on the dev PC, 2026-11-29): SYSTEM and
+# Administrators full control, CREATOR OWNER full control of what each creates, Users read, and Users
+# (CI)(WD,AD,WEA,WA): creating files and folders. TrustedInstaller added as on system folders.
+function New-ParentAcl([string]$Kind = 'windows') {
     $acl = New-Object Security.AccessControl.DirectorySecurity
-    $acl.SetOwner((New-SidObject $(if ($Kind -eq 'owned-by-user') { $Sid } else { 'S-1-5-32-544' })))
+    $acl.SetOwner((New-SidObject $(if ($Kind -eq 'owned-by-user') { $Sid } else { 'S-1-5-18' })))
     $acl.AddAccessRule((New-Rule 'S-1-5-18' 'FullControl' 'ContainerInherit, ObjectInherit'))
     $acl.AddAccessRule((New-Rule 'S-1-5-32-544' 'FullControl' 'ContainerInherit, ObjectInherit'))
     $acl.AddAccessRule((New-Rule 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' 'FullControl'))
     $acl.AddAccessRule((New-Rule 'S-1-3-0' 'FullControl' 'ContainerInherit, ObjectInherit' 'InheritOnly'))
     $acl.AddAccessRule((New-Rule 'S-1-5-32-545' 'ReadAndExecute' 'ContainerInherit, ObjectInherit'))
-    # Windows' own ProgramData rule, BUILTIN\Users:(CI)(WD,AD,WEA,WA) (icacls C:\ProgramData on the dev PC).
-    if ($Kind -eq 'users-write') { $acl.AddAccessRule((New-Rule 'S-1-5-32-545' 'CreateFiles, AppendData, WriteExtendedAttributes, WriteAttributes' 'ContainerInherit')) }
-    if ($Kind -eq 'user-deletes') { $acl.AddAccessRule((New-Rule $Sid 'ReadAndExecute, DeleteSubdirectoriesAndFiles')) }
+    $acl.AddAccessRule((New-Rule 'S-1-5-32-545' 'CreateFiles, AppendData, WriteExtendedAttributes, WriteAttributes' 'ContainerInherit'))
+    switch ($Kind) {
+        'users-delete-child' { $acl.AddAccessRule((New-Rule 'S-1-5-32-545' 'DeleteSubdirectoriesAndFiles' 'ContainerInherit')) }
+        'user-deletes'       { $acl.AddAccessRule((New-Rule $Sid 'ReadAndExecute, Delete')) }
+        'user-permissions'   { $acl.AddAccessRule((New-Rule $Sid 'ChangePermissions, TakeOwnership')) }
+    }
     $acl
 }
 
@@ -303,8 +314,14 @@ $global:T = @{
     Tasks   = @{}
     Folders = @{}   # the folders "on disk", by path: Attributes, Acl, Files
 }
-if ($Scenario -ne 'creates-parent') {
-    $kind = switch ($Scenario) { 'parent-users-write' { 'users-write' } 'parent-owned-by-user' { 'owned-by-user' } 'parent-user-deletes' { 'user-deletes' } default { 'safe' } }
+if ($Scenario -ne 'parent-missing') {
+    $kind = switch ($Scenario) {
+        'parent-users-delete-child'       { 'users-delete-child' }
+        'parent-owned-by-user'            { 'owned-by-user' }
+        'parent-user-deletes'             { 'user-deletes' }
+        'parent-user-changes-permissions' { 'user-permissions' }
+        default                           { 'windows' }
+    }
     $T.Folders[$Parent] = @{ Attributes = $(if ($Scenario -eq 'parent-is-link') { 'Directory, ReparsePoint' } else { 'Directory' }); Acl = (New-ParentAcl $kind); Files = @() }
 }
 if ($Scenario -in 'undo', 'undo-whatif', 'replaces-one') {

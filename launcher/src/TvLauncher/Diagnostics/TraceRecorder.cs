@@ -41,9 +41,9 @@ public sealed class TraceRecorder
     public const string RequestFile = "request.txt";
     public const string ResultFile = "last-result.txt";
 
-    /// <summary>Where the tasks save the traces and their answers: C:\ProgramData\TvLauncher\traces.</summary>
+    /// <summary>Where the tasks save the traces and their answers: C:\ProgramData\TvLauncherTraces, a folder of its own.</summary>
     public static readonly string OutputFolder =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "TvLauncher", "traces");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "TvLauncherTraces");
     public static readonly TimeSpan ResultWait = TimeSpan.FromSeconds(60);
 
     private const string NoTask = "failed: no trace task";
