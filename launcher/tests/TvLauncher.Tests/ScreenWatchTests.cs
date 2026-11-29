@@ -163,6 +163,28 @@ public sealed class ScreenWatchTests
         Assert.True(_copier.Disposed);
     }
 
+    [Fact]
+    public void A_thumbnail_asked_for_is_taken_with_the_next_copy_that_has_a_picture()
+    {
+        using var watch = Watch();
+        Run(watch, 0.8);
+
+        Assert.True(watch.SaveThumbnail(Path.Combine(Screens, "20261129-120000-mark.jpg")));
+        Run(watch, double.NaN, 0.8, 0.8);
+
+        Assert.Equal([Path.Combine(Screens, "20261129-120000-mark.jpg")], _copier.Thumbnails);
+    }
+
+    [Fact]
+    public void No_thumbnail_once_the_watch_has_stopped()
+    {
+        using var watch = Watch();
+        _copier.Fail = "gone";
+        Run(watch, 0.8);
+
+        Assert.False(watch.SaveThumbnail(Path.Combine(Screens, "x.jpg")));
+    }
+
     private sealed class FakeCopier : IScreenCopier
     {
         public DateTime Now = T0;

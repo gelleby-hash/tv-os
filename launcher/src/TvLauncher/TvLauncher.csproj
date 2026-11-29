@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <None Update="launcher.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Run by the elevated scheduled tasks that keep the verbose log's Windows trace (setup\minipc-verbose-trace.ps1). -->
+    <None Update="trace\verbose-trace.ps1" CopyToOutputDirectory="PreserveNewest" />
     <!-- The home page, served to WebView2 as https://tvhome.test/ from <exe folder>\web. tools\ holds its node tests only. -->
     <Content Include="..\..\web\**\*" Exclude="..\..\web\tools\**" LinkBase="web" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

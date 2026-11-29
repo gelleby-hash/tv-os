@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Diagnostics;
 using System.Net;
@@ -73,6 +74,8 @@ public partial class MainWindow : Window
     private DispatcherTimer? _cleanupTimer;
     private DisplayProbe? _displayProbe;
     private ScreenWatch? _screenWatch;
+    private TraceRecorder? _trace;
+    private readonly BlackSpellSave _blackSave = new();
     private NetworkWatcher? _network;
     private WindowsNetworkSource? _networkSource;
     private IReadOnlyList<string>? _photoUrls;
@@ -114,6 +117,7 @@ public partial class MainWindow : Window
                 if (_config.Verbose.On)
                     _verbose = VerboseLog.Open(Path.Combine(DataFolder, "verbose"), _timing);
                 StartVerboseCleanup();
+                StartVerboseTrace();
                 StartVerboseScreen();
                 WatchTheFront();
                 KeepAskingForFront();
@@ -164,6 +168,7 @@ public partial class MainWindow : Window
                 + _windows.Keyboard(new WindowInteropHelper(this).Handle));
             _hook.ReportKeys(KeysToReport);
             StartVerboseKeys();
+            StartVerboseQuietKey();
             StartVerbosePointer();
             // Hidden by the desktop button (PowerActions.ShowDesktop): the desktop and VLC keep the extra keys.
             IsVisibleChanged += (_, e) =>
@@ -1015,6 +1020,8 @@ public partial class MainWindow : Window
         {
             var watch = new ScreenWatch(new DuplicationCopier(), new WindowInteropHelper(this).Handle, ScreenFrontNow,
                 text => verbose.Write("screen", text), Log, Path.Combine(DataFolder, "verbose", "screens"));
+            if (_trace is not null && _config.Verbose.Trace)
+                watch.Changed += change => Dispatcher.InvokeAsync(() => OnBlackChange(change));
             watch.Start();
             _screenWatch = watch;
         }
@@ -1022,6 +1029,82 @@ public partial class MainWindow : Window
         {
             Log("verbose: screen part not started: " + ex.Message);
         }
+    }
+
+    // The Windows trace: the elevated task keeps it in memory from now, and a black spell, a quiet key or a mark saves it.
+    // Made whenever verbose logging is on, so a quiet key or a mark still logs its line with Trace off.
+    private void StartVerboseTrace()
+    {
+        if (_verbose is not { } verbose)
+            return;
+        var trace = _trace = new TraceRecorder(new SchtasksTraceTasks(), Path.Combine(DataFolder, "verbose", "traces"),
+            _config.Verbose.Trace, text =>
+            {
+                Log("trace: " + text);
+                verbose.Write("trace", text);
+            });
+        _ = trace.StartAsync();
+    }
+
+    // Saves the trace for a trigger, with a thumbnail of the screen now from the screen part when it runs. Never waits
+    // on this thread: the save runs on its own and gives "saved", "busy", "limit", "off" or "failed: why".
+    private Task<string> SaveTraceAsync(TraceReason reason, string? why = null)
+    {
+        if (_trace is not { } trace)
+            return Task.FromResult("off");
+        var name = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + TraceTriggers.Name(reason) + ".jpg";
+        var thumbnail = _screenWatch?.SaveThumbnail(Path.Combine(DataFolder, "verbose", "screens", name)) == true
+            ? "thumbnail " + name
+            : "no thumbnail (screen part off)";
+        return trace.SaveAsync(reason, why is null ? thumbnail : why + "; " + thumbnail);
+    }
+
+    // A black spell's trace is saved once it has lasted BlackSpellSave.After, so its onset is in the trace.
+    private async Task OnBlackChange(BlackChange change)
+    {
+        try
+        {
+            if (_blackSave.Changed(change, DateTime.UtcNow) is not { } due)
+                return;
+            await Task.Delay(due.Wait);
+            if (_blackSave.Due(due.Spell))
+                await SaveTraceAsync(TraceReason.Black);
+        }
+        catch (Exception ex)
+        {
+            Log("trace: black spell save failed: " + ex.GetType().Name + ": " + ex.Message);
+        }
+    }
+
+    // The first key-down after QuietSeconds without a key, while the app in front plays a video, saves the trace: a key
+    // often brings the picture back, and the trace still holds the minute before it. The start counts as the last key.
+    private void StartVerboseQuietKey()
+    {
+        if (_hook is not { } hook || _trace is null || !_config.Verbose.TraceOnQuietKey)
+            return;
+        var quietSeconds = _config.Verbose.QuietSeconds;
+        var lastKey = DateTime.UtcNow;
+        hook.KeyEvent += (vk, down, injected, swallowed) =>
+        {
+            if (!down)
+                return;
+            try
+            {
+                var at = DateTime.UtcNow;
+                var id = _switcher?.CurrentAppId;
+                var playing = id is not null && _switcher!.Views.OfType<WebAppView>().FirstOrDefault(v => v.Id == id) is { VideoPlaying: true };
+                var quiet = TraceTriggers.IsQuietKey(at, lastKey, playing, quietSeconds);
+                var since = at - lastKey;
+                lastKey = at;
+                if (quiet)
+                    _ = SaveTraceAsync(TraceReason.QuietKey, $"{since.TotalSeconds:0} s without a key, {id} playing");
+            }
+            catch (Exception ex)
+            {
+                Log("trace: quiet key check failed: " + ex.GetType().Name);
+            }
+        };
+        hook.ReportAll = true;
     }
 
     // Called on the screen watch's thread at a change: what is in front, read on this thread, waited for up to 1 s.

@@ -32,11 +32,12 @@ public sealed class ScreenWatch : IDisposable
     private readonly BlackDetector _detector = new();
     private readonly ManualResetEventSlim _stop = new();
     private Thread? _thread;
-    private bool _stopped;
+    private volatile bool _stopped;
     private bool _described;
     private ScreenSample? _lastSample;
     private long _lastSampleStamp;
     private int _restarts;
+    private string? _thumbnail;
     private DateTime? _minuteFrom;
     private int _copies;
     private double _brightness, _copyMs, _longest;
@@ -67,6 +68,18 @@ public sealed class ScreenWatch : IDisposable
         _thread.Start();
     }
 
+    /// <summary>
+    /// Asks for a thumbnail at <paramref name="path"/> from the next copy that has a picture (the trace's triggers), on
+    /// the watch's own thread, as its copier is used from one thread only. False once the part has stopped.
+    /// </summary>
+    public bool SaveThumbnail(string path)
+    {
+        if (_stopped || _stop.IsSet)
+            return false;
+        Volatile.Write(ref _thumbnail, path);
+        return true;
+    }
+
     private void Run()
     {
         try
@@ -95,9 +108,13 @@ public sealed class ScreenWatch : IDisposable
     {
         if (_stopped || _stop.IsSet)
             return false;
-        var sample = Copy(null);
+        var asked = Interlocked.Exchange(ref _thumbnail, null);
+        var sample = Copy(asked);
         if (_stopped)
             return false;
+        // No new picture to save: asked again with the next copy, unless a newer one was asked for meanwhile.
+        if (sample is null && asked is not null)
+            Interlocked.CompareExchange(ref _thumbnail, asked, null);
         if (_copier.Restarts != _restarts)
         {
             // A new copy after a mode or HDR change: the picture from before it says nothing about the screen now.
