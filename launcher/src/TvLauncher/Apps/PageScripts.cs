@@ -218,6 +218,8 @@ internal static class PageScripts
     private const string ArrowNavScript = """
         (() => {
           const AFTER_PLAYER = __AFTER_PLAYER__;
+          const PLAYER_LAYER = __PLAYER_LAYER__;
+          const FOCUS_FIRST = __FOCUS_FIRST__;
           const DIRS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
           const PICK = 'a[href], a[data-testid], button, input, select, textarea, [role="button"], [role="tab"], [role="link"], [tabindex]:not([tabindex="-1"])';
           const deep = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
@@ -269,14 +271,19 @@ internal static class PageScripts
             return all.filter(a => a.e.getAttribute('tabindex') !== '-1' || !all.some(b => behind(a, b)));
           };
           // Cut out of sight by a parent that clips (a hidden slide). A parent that scrolls does not count: the next
-          // tile off the edge of a row is reachable, and focusing it scrolls it in.
+          // tile off the edge of a row is reachable, and focusing it scrolls it in. Each way on its own: Plex's rows
+          // scroll sideways and hide what spills up or down, which counted as cutting off the posters past the row's
+          // right edge, and Right stopped at the 9th (2026-11-29). Past a parent that scrolls one way, its own parents
+          // no longer count that way: they hold the scroller, which brings the tile in.
           const clipped = (e) => {
             const r = e.getBoundingClientRect();
-            for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
-              const s = getComputedStyle(p);
-              if (!/hidden|clip/.test(s.overflowX + s.overflowY)) continue;
-              const q = p.getBoundingClientRect();
-              if (r.right <= q.left || r.left >= q.right || r.bottom <= q.top || r.top >= q.bottom) return true;
+            let across = true, down = true;
+            for (let p = e.parentElement; p && p !== document.body && (across || down); p = p.parentElement) {
+              const s = getComputedStyle(p), q = p.getBoundingClientRect();
+              if (across && /hidden|clip/.test(s.overflowX) && (r.right <= q.left || r.left >= q.right)) return true;
+              if (down && /hidden|clip/.test(s.overflowY) && (r.bottom <= q.top || r.top >= q.bottom)) return true;
+              if (/auto|scroll/.test(s.overflowX)) across = false;
+              if (/auto|scroll/.test(s.overflowY)) down = false;
             }
             return false;
           };
@@ -460,11 +467,15 @@ internal static class PageScripts
           // (Prime Video plays over its title page, 2026-11-14). Returns that layer. A trailer in the page itself is
           // not fixed, and the hidden layer measures nothing. On Netflix's player page (/watch/) nothing is fixed; its
           // player is the element round the video that takes the focus, and it holds the controls (2026-11-21).
+          // PLAYER_LAYER (an app's PlayerLayer, a CSS selector) names the player round such a video where nothing tells:
+          // Plex's is a layer that is not fixed, at the title page's address (2026-11-29). Minimised, its video is
+          // small and it is no player.
           const playerLayer = () => {
             const watch = /\/watch\//.test(location.pathname);
             for (const v of document.querySelectorAll('video')) {
               const r = v.getBoundingClientRect();
               if (r.width < innerWidth * 0.9 || r.height < innerHeight * 0.9) continue;
+              if (PLAYER_LAYER) { const named = v.closest(PLAYER_LAYER); if (named) return named; }
               for (let p = v; p; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return p;
               if (watch) for (let p = v.parentElement; p; p = p.parentElement)
                 if (p.hasAttribute('tabindex') && p.getAttribute('tabindex') !== '-1') return p;
@@ -698,7 +709,11 @@ internal static class PageScripts
               // A modal dialog open with the focus outside it: start in the dialog.
               const modal = openModal(), outside = modal && !(cur && modal.contains(cur));
               const start = nothing || away || outside;
-              const to = start ? first(outside ? modal : null) : next(cur, d);
+              // Nothing focused yet: the item FOCUS_FIRST (an app's FocusFirst, a CSS selector) names, when the page
+              // shows it. Plex's title page opens with nothing focused, and Play took 5 to 7 presses (2026-11-29).
+              const named = start && !outside && FOCUS_FIRST ? document.querySelector(FOCUS_FIRST) : null;
+              const to = named && usable(named) && onScreen(face(named).getBoundingClientRect()) ? named
+                : start ? first(outside ? modal : null) : next(cur, d);
               // Nothing within a screen up or down: the page moves on a little, so it can show more.
               if (!to && !start && d[1] !== 0) window.scrollBy({ top: d[1] * Math.round(innerHeight / 3), behavior: quick ? 'instant' : 'smooth' });
               if (!to) return;
@@ -722,11 +737,16 @@ internal static class PageScripts
         """;
 
     /// <summary>
-    /// The arrows' script. FocusAfterPlayer (a CSS selector, or null) names the page button that takes the focus once
-    /// the player layer closes; it goes in as a JSON string, so no selector can end the script.
+    /// The arrows' script. Each setting is a CSS selector, or null: FocusAfterPlayer names the page button that takes
+    /// the focus once the player layer closes, PlayerLayer the player round a video filling the screen, FocusFirst
+    /// the item the first press goes to when nothing has the focus. Each goes in as a JSON string, so no selector can
+    /// end the script.
     /// </summary>
-    public static string ArrowNav(string? focusAfterPlayer) =>
-        ArrowNavScript.Replace("__AFTER_PLAYER__", focusAfterPlayer is null ? "null" : JsonSerializer.Serialize(focusAfterPlayer));
+    public static string ArrowNav(string? focusAfterPlayer, string? playerLayer = null, string? focusFirst = null) =>
+        ArrowNavScript.Replace("__AFTER_PLAYER__", Json(focusAfterPlayer)).Replace("__PLAYER_LAYER__", Json(playerLayer))
+            .Replace("__FOCUS_FIRST__", Json(focusFirst));
+
+    private static string Json(string? selector) => selector is null ? "null" : JsonSerializer.Serialize(selector);
 
     // Runs in every YouTube page with PhoneMic, before the page's own scripts, and hands YouTube's voice search the
     // phone's sound in place of a microphone. Measured in a spike on 2026-10-31:

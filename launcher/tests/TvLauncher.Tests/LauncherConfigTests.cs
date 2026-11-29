@@ -246,7 +246,7 @@ public sealed class LauncherConfigTests : IDisposable
         Assert.Equal("channel4", c4.GetProperty("id").GetString());
         Assert.Equal("tv", c4.GetProperty("version").GetString());
         Assert.Equal(["tv", "web"], c4.GetProperty("versions").EnumerateArray().Select(v => v.GetProperty("id").GetString()));
-        Assert.Equal(["Disney+", "Netflix", "Prime Video"], page.GetProperty("boostApps").EnumerateArray().Select(b => b.GetString()));
+        Assert.Equal(["Disney+", "Netflix", "Prime Video", "Plex"], page.GetProperty("boostApps").EnumerateArray().Select(b => b.GetString()));
         Assert.False(page.TryGetProperty("homeApps", out _));
         Assert.False(page.TryGetProperty("favoriteOrder", out _));
         Assert.False(page.GetProperty("defaults").TryGetProperty("hidden", out _));
@@ -849,6 +849,37 @@ public sealed class LauncherConfigTests : IDisposable
     }
 
     [Fact]
+    public void PlayerLayer_And_FocusFirst_MissingOrBlankAreNull_ASelectorIsReadTrimmed()
+    {
+        var plain = LauncherConfig.Load(Write(OneApp(GoodFields + ", \"PlayerLayer\": \"  \""))).Apps.Single().Default;
+        Assert.Null(plain.PlayerLayer);
+        Assert.Null(plain.FocusFirst);
+        var set = LauncherConfig.Load(Write(OneApp(GoodFields
+            + ", \"PlayerLayer\": \" [class*=\\\"Player\\\"] \", \"FocusFirst\": \" [data-testid=\\\"x\\\"] \""))).Apps.Single().Default;
+        Assert.Equal("[class*=\"Player\"]", set.PlayerLayer);
+        Assert.Equal("[data-testid=\"x\"]", set.FocusFirst);
+    }
+
+    [Fact]
+    public void Load_ShippedDefault_PlexNamesItsPlayerAndItsPlayButton_AndBoosts_NoOtherAppDoes()
+    {
+        // Plex's player is a layer that is not fixed, at the title page's address, so the arrows took Plex's own keys;
+        // its title page opened with nothing focused and Play took 5 to 7 presses (measured 2026-11-29).
+        var apps = LauncherConfig.Load(RepoConfigPath).Apps;
+        var plex = apps.Single(a => a.Id == "plex").Default;
+        Assert.Equal("[class*=\"Player-fullPlayerContainer\"]", plex.PlayerLayer);
+        Assert.Equal("[data-testid=\"preplay-play\"]", plex.FocusFirst);
+        Assert.Equal(4, plex.BoostGain);
+        Assert.Contains("--autoplay-policy=no-user-gesture-required", plex.BrowserArgs);
+        Assert.True(plex.ArrowNav);
+        foreach (var other in apps.Where(a => a.Id != "plex").SelectMany(a => a.Versions))
+        {
+            Assert.Null(other.PlayerLayer);
+            Assert.Null(other.FocusFirst);
+        }
+    }
+
+    [Fact]
     public void Load_ShippedDefault_PrimeFocusesItsResumeButtonAfterThePlayer_NoOtherAppDoes()
     {
         // Back from Prime's player left the focus on the page's body (2026-11-21); the owner wants it on Resume, the
@@ -952,7 +983,7 @@ public sealed class LauncherConfigTests : IDisposable
     {
         var root = ParsedScriptConfig(PageScript(LauncherConfig.Load(RepoConfigPath)));
 
-        Assert.Equal(["Disney+", "Netflix", "Prime Video"], root.GetProperty("boostApps").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(["Disney+", "Netflix", "Prime Video", "Plex"], root.GetProperty("boostApps").EnumerateArray().Select(e => e.GetString()));
     }
 
     [Fact]

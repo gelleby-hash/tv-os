@@ -42,7 +42,9 @@ public sealed record AppEntry(
     string? FocusAfterPlayer = null,
     string? FocusRing = null,
     string? BackPage = null,
-    string? BackPageMark = null);
+    string? BackPageMark = null,
+    string? PlayerLayer = null,
+    string? FocusFirst = null);
 
 /// <summary>An app the family picks on the home row, with one or more versions; the first is the default.</summary>
 public sealed record AppDefinition(string Id, string Name, string? Icon, IReadOnlyList<AppEntry> Versions)
@@ -283,7 +285,9 @@ public sealed class LauncherConfig
             string.IsNullOrWhiteSpace(a.FocusAfterPlayer) ? null : a.FocusAfterPlayer.Trim(),
             string.IsNullOrWhiteSpace(a.FocusRing) ? null : a.FocusRing.Trim(),
             string.IsNullOrWhiteSpace(a.BackPage) ? null : a.BackPage.Trim(),
-            string.IsNullOrWhiteSpace(a.BackPageMark) ? null : a.BackPageMark.Trim());
+            string.IsNullOrWhiteSpace(a.BackPageMark) ? null : a.BackPageMark.Trim(),
+            string.IsNullOrWhiteSpace(a.PlayerLayer) ? null : a.PlayerLayer.Trim(),
+            string.IsNullOrWhiteSpace(a.FocusFirst) ? null : a.FocusFirst.Trim());
     }
 
     // Missing means no configured place: the viewer's choice or Windows location decides (LocationResolver).
@@ -408,6 +412,13 @@ public sealed class LauncherConfig
         // "Who's watching?", 2026-11-21). Back while the page shows BackPageMark (a CSS selector) goes home at once.
         public string? BackPage { get; set; }
         public string? BackPageMark { get; set; }
+        // A CSS selector, with ArrowNav: the player round a video filling the screen, where the page does not show it
+        // otherwise (Plex's is a layer that is not fixed, at the title page's address, 2026-11-29). Its own keys then
+        // reach it, and Up or Down picks its buttons, as in Prime Video's player.
+        public string? PlayerLayer { get; set; }
+        // A CSS selector, with ArrowNav: the item the first press goes to while nothing has the focus, when the page
+        // shows it (Plex's Play on a title page, which took 5 to 7 presses from the top left, 2026-11-29).
+        public string? FocusFirst { get; set; }
         // The versions of this app, each read with the rules of an app's own fields (a Url and the rest).
         public List<RawApp?>? Versions { get; set; }
 

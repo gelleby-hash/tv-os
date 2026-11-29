@@ -82,9 +82,12 @@
       "Id": "plex",
       "Name": "Plex",
       "Url": "https://app.plex.tv/desktop",
-      "BrowserArgs": "--enable-spatial-navigation",
+      "BrowserArgs": "--autoplay-policy=no-user-gesture-required",
       "DirectPauseFallback": true,
       "ArrowNav": true,
+      "BoostGain": 4,
+      "PlayerLayer": "[class*=\"Player-fullPlayerContainer\"]",
+      "FocusFirst": "[data-testid=\"preplay-play\"]",
       "Icon": "icons/plex.svg"
     }
   ],

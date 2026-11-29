@@ -52,11 +52,12 @@ class El {
   }
   contains(o) { for (let p = o; p; p = p.parentElement) if (p === this) return true; return false; }
   closest(sel) {
-    // Only the selectors the script uses: [attr], [attr="value"] and .class.
+    // Only the selectors the script uses: [attr], [attr="value"], [attr*="part"] (a PlayerLayer selector) and .class.
     const cls = sel.match(/^\.([\w-]+)$/);
     if (cls) { for (let p = this; p; p = p.parentElement) if ((p.attrs.class || '').split(' ').includes(cls[1])) return p; return null; }
-    const m = sel.match(/^\[([\w-]+)(?:="([^"]*)")?\]$/);
-    for (let p = this; p; p = p.parentElement) if (m[1] in p.attrs && (m[2] === undefined || p.attrs[m[1]] === m[2])) return p;
+    const m = sel.match(/^\[([\w-]+)(?:(\*?)="([^"]*)")?\]$/);
+    for (let p = this; p; p = p.parentElement)
+      if (m[1] in p.attrs && (m[3] === undefined || (m[2] ? String(p.attrs[m[1]]).includes(m[3]) : p.attrs[m[1]] === m[3]))) return p;
     return null;
   }
   // Only the selector the script uses: links, buttons, form fields, the roles, and a tabindex other than -1.
@@ -205,8 +206,9 @@ function primeHome({ shown = 'Pacers' } = {}) {
   return run(doc, '/region/eu/storefront', { sports, slides, top, low, seeMore }, [1280, 720]);
 }
 
-// afterPlayer: the app's FocusAfterPlayer selector, put in the script as the launcher does (PageScripts.ArrowNav).
-function run(doc, pathname, parts, [width, height] = [1920, 1080], afterPlayer = null) {
+// afterPlayer: the app's FocusAfterPlayer selector, put in the script as the launcher does (PageScripts.ArrowNav);
+// playerLayer and focusFirst likewise its PlayerLayer and FocusFirst.
+function run(doc, pathname, parts, [width, height] = [1920, 1080], afterPlayer = null, { playerLayer = null, focusFirst = null } = {}) {
   doc.head = new El('head');
   doc.documentElement.add(doc.head);
   doc.createElement = (tag) => new El(tag);
@@ -235,7 +237,8 @@ function run(doc, pathname, parts, [width, height] = [1920, 1080], afterPlayer =
   });
   page = Object.assign({ document: doc, handlers, warnings, scrolls, clock: 0, tick: 1000, timers: [], posted: [] }, parts);
   page.runTimers = () => { const t = page.timers.splice(0); for (const fn of t) fn(); };
-  vm.runInContext(script.replace('__AFTER_PLAYER__', JSON.stringify(afterPlayer)), ctx, { filename: 'ArrowNav' });
+  vm.runInContext(script.replace('__AFTER_PLAYER__', JSON.stringify(afterPlayer)).replace('__PLAYER_LAYER__', JSON.stringify(playerLayer))
+    .replace('__FOCUS_FIRST__', JSON.stringify(focusFirst)), ctx, { filename: 'ArrowNav' });
   return page;
 }
 
@@ -1518,4 +1521,128 @@ test('prime search: Right reaches the last tile when it lies under "next 5 title
   press(p, 'ArrowRight');
   assert.equal(focused(p), 'Caped Crusader', 'a tile is not a banner image behind the row\'s own button');
   assert.equal(p.more.clicks, 2, 'the button slid the rest of the row in');
+});
+
+// Plex Web 4.163.0 as measured in the launcher on 2026-11-29 (1920 x 1080): a sidebar and a Collapse button at the top
+// left (not fixed), the page content in a box that hides what spills sideways, and rows of posters in scrollers that
+// scroll sideways and hide what spills up or down (overflow-x scroll, overflow-y hidden). A row builds the posters
+// near the screen only, but those past its right edge are there. The title page has Play right of its poster. The
+// player is a layer filling the screen (Player-fullPlayerContainer-<hash>, absolute, not fixed) holding the video and
+// its buttons; minimised, the video sits in a bar at the bottom (Player-miniPlayerContainer-<hash>).
+const PLEX_LAYER = '[class*="Player-fullPlayerContainer"]';
+const PLEX_FIRST = '[data-testid="preplay-play"]';
+function plexPage({ title = false, player = null, playerLayer = PLEX_LAYER, focusFirst = PLEX_FIRST } = {}) {
+  const body = new El('body');
+  const doc = { body, documentElement: new El('html'), activeElement: body, fullscreenElement: null, querySelectorAll: (s) => body.querySelectorAll(s),
+    elementFromPoint: () => body };
+  doc.documentElement.add(body);
+  const collapse = new El('button', { 'aria-label': 'Collapse' }, [8, 12, 56, 40]);
+  const home = new El('a', { href: '#!/', 'data-testid': 'sidebarHome', 'aria-label': 'Home' }, [8, 64, 260, 50]);
+  const content = new El('div', { class: 'PageContent-pageContentScroller-dvaH3C' }, [268, 56, 1652, 1024], { overflowX: 'hidden', overflowY: 'auto' });
+  const scroller = new El('div', { class: 'VirtualHubScroller-hubScroller-gv2_Qy' }, [268, 473, 1637, 300], { overflowX: 'scroll', overflowY: 'hidden' });
+  const names = ['Die Hard 2', 'Jingle All the Way', 'Die Hard', 'Harry Potter', 'Home Alone 3', 'Shazam!', 'Iron Man 3',
+    'Batman Returns', 'Harold & Kumar', 'Elf', 'Krampus', 'Gremlins'];
+  const posters = names.map((n, i) => new El('a', { href: '#!/details/' + i, 'aria-label': n }, [308 + i * 195, 473, 165, 247]));
+  scroller.add(...posters);
+  content.add(scroller);
+  const poster = new El('a', { href: '#!/poster', 'aria-label': 'Poster' }, [308, 154, 250, 375]);
+  const play = new El('button', { 'data-testid': 'preplay-play', 'aria-label': 'Play' }, [606, 326, 94, 40]);
+  const bookmark = new El('button', { 'aria-label': 'Add to Watchlist' }, [716, 326, 40, 40]);
+  if (title) { content.children.length = 0; content.add(poster, play, bookmark); }
+  body.add(collapse, home, content);
+  // The player: the layer, its video, and its buttons along the bottom.
+  const full = player === 'full';
+  const layer = new El('div', { class: (full ? 'Player-fullPlayerContainer-wBDz23' : 'Player-miniPlayerContainer-mixkS9') },
+    full ? [0, 0, 1920, 1080] : [0, 980, 1920, 100], { position: full ? 'absolute' : 'relative' });
+  const video = new El('video', {}, full ? [0, 0, 1920, 1080] : [8, 992, 142, 80], { position: 'relative' });
+  const b = (label, x) => new El('button', { 'aria-label': label }, [x, 1017, 30, 30]);
+  const back10 = b('Skip Back 10 Seconds', 900), pause = b('Pause', 935), fwd30 = b('Skip Forward 30 Seconds', 970), close = b('Close Player', 1040);
+  const minimise = new El('button', { 'aria-label': 'Minimise Player' }, [10, 20, 30, 30]);
+  if (player) { layer.add(video, minimise, back10, pause, fwd30, close); body.add(new El('div', { class: 'PlayerContainer-container-DtCwJl' }, [0, 0, 1920, 1080]).add(layer)); }
+  return run(doc, '/desktop/', { collapse, home, posters, scroller, content, poster, play, bookmark, layer, video, minimise, back10, pause, fwd30, close },
+    undefined, null, { playerLayer, focusFirst });
+}
+
+// Owner, 2026-11-29: Right stopped at about the 9th poster, so the rest of every row was out of reach. The row's
+// scroller hides what spills up or down, and that counted as cutting off the posters past its right edge.
+test('plex: Right goes on past the screen edge along a row that scrolls sideways and hides only up and down', () => {
+  const p = plexPage();
+  p.posters[8].focus();   // Harold & Kumar, the last one showing (1868 to 2033)
+  press(p, 'ArrowRight');
+  assert.equal(focused(p), 'Elf', 'the poster past the edge, which Plex has already built');
+  assert.equal(p.posters[9].scrolled && p.posters[9].scrolled.inline, 'nearest', 'scrolled into view, which scrolls the row');
+  press(p, 'ArrowLeft');
+  assert.equal(focused(p), 'Harold & Kumar');
+});
+
+test('plex: a box that hides what spills sideways still hides a tile it cuts off sideways (a hidden slide)', () => {
+  const p = homePage();
+  p.hero.focus();
+  press(p, 'ArrowLeft');
+  assert.notEqual(focused(p), 'Hidden slide');
+});
+
+// The title page opens with nothing focused, and the first press went to Collapse at the top left; Play took 5 to 7
+// presses (2026-11-29).
+test('plex: with FocusFirst, the first press on a title page lands on Play', () => {
+  const p = plexPage({ title: true });
+  press(p, 'ArrowDown');
+  assert.equal(focused(p), 'Play');
+});
+
+test('plex: FocusFirst that matches nothing on the page (the home page) starts as before, at the top left', () => {
+  const p = plexPage();
+  press(p, 'ArrowDown');
+  assert.equal(focused(p), 'Collapse');
+});
+
+test('plex: without FocusFirst, the first press starts at the top left as before', () => {
+  const p = plexPage({ title: true, focusFirst: null });
+  press(p, 'ArrowDown');
+  assert.equal(focused(p), 'Collapse');
+});
+
+test('plex: FocusFirst counts only when nothing has the focus, not after the viewer has moved', () => {
+  const p = plexPage({ title: true });
+  p.poster.focus();
+  press(p, 'ArrowRight');
+  assert.equal(focused(p), 'Play', 'Right from the poster, as before');
+  press(p, 'ArrowRight');
+  assert.equal(focused(p), 'Add to Watchlist');
+});
+
+// In Plex's player the arrow script took every arrow: Left and Right did not seek, Up focused Minimise Player
+// (2026-11-29). Plex's player is a layer that is not fixed, at the title page's own address; PlayerLayer names it.
+test('plex: in the player named by PlayerLayer, Left and Right go on to Plex, which seeks', () => {
+  const p = plexPage({ title: true, player: 'full' });
+  for (const key of ['ArrowLeft', 'ArrowRight']) {
+    const ev = press(p, key);
+    assert.equal(ev.prevented || ev.stopped, false, key + ' reaches Plex');
+  }
+  assert.ok(p.posted.some(m => m.tvPointer === 'wake'), 'the launcher is asked for a mouse move, so the controls show');
+});
+
+test('plex: in the player Down picks Pause, the arrows move along the buttons, OK presses one', () => {
+  const p = plexPage({ title: true, player: 'full' });
+  const ev = press(p, 'ArrowDown');
+  assert.ok(ev.prevented && ev.stopped, 'not the volume in Plex');
+  assert.ok(p.pause.hasAttribute('data-tv-pick'), 'Pause (Play while paused), so OK resumes a film paused by Home');
+  press(p, 'ArrowLeft');
+  assert.ok(p.back10.hasAttribute('data-tv-pick'));
+  const ok = press(p, 'Enter');
+  assert.ok(ok.prevented && ok.stopped);
+  assert.equal(p.back10.clicks, 1);
+});
+
+test('plex: without PlayerLayer the player is not one, and the arrows move the focus as on a page', () => {
+  const p = plexPage({ title: true, player: 'full', playerLayer: null });
+  assert.ok(press(p, 'ArrowLeft').prevented, 'taken, as before the setting');
+});
+
+test('plex: minimised to the bar at the bottom, the video is not a player, and the arrows browse the page', () => {
+  const p = plexPage({ title: true, player: 'mini' });
+  p.poster.focus();
+  const ev = press(p, 'ArrowRight');
+  assert.ok(ev.prevented);
+  assert.equal(focused(p), 'Play');
 });

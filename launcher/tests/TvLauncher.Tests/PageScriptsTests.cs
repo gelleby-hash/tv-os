@@ -78,6 +78,20 @@ public sealed class PageScriptsTests
     }
 
     [Fact]
+    public void ArrowNav_PlayerLayer_And_FocusFirst_GoInAsJsonStrings_OrNull()
+    {
+        // arrownav.test.cjs runs what the script does with them.
+        var none = PageScripts.ArrowNav(null);
+        Assert.Contains("const PLAYER_LAYER = null;", none);
+        Assert.Contains("const FOCUS_FIRST = null;", none);
+        var script = PageScripts.ArrowNav(null, "[class*=\"p\"] </script>", "[data-testid=\"x\"]");
+        Assert.Contains("const PLAYER_LAYER = \"[class*=\\u0022p\\u0022] \\u003C/script\\u003E\";", script);
+        Assert.Contains("const FOCUS_FIRST = \"[data-testid=\\u0022x\\u0022]\";", script);
+        Assert.DoesNotContain("__PLAYER_LAYER__", script);
+        Assert.DoesNotContain("__FOCUS_FIRST__", script);
+    }
+
+    [Fact]
     public void PlayerScripts_OnlyMeasureTheVideo_AndTheLabelIsAJsonString()
     {
         var press = PageScripts.PressPlayerButton("Next \"Episode\" </script>");
