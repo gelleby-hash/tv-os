@@ -35,12 +35,15 @@ internal static class PageScripts
     public static string PressButton(string label) => PressButtonScript.Replace("__LABEL__", JsonSerializer.Serialize(label));
 
     // The player layer, as ArrowNav finds it: a video filling the screen inside a layer fixed over the page, a player
-    // that keeps the page's address (Prime Video, 2026-11-14). Null when there is none.
+    // that keeps the page's address (Prime Video, 2026-11-14), or inside the layer the app's PlayerLayer names (Plex's
+    // is not fixed, 2026-11-29). Null when there is none.
     private const string PlayerLayerScript = """
+        const named = __PLAYER_LAYER__;
         const layer = (() => {
           for (const v of document.querySelectorAll('video')) {
             const r = v.getBoundingClientRect();
             if (r.width < innerWidth * 0.9 || r.height < innerHeight * 0.9) continue;
+            if (named) { const n = v.closest(named); if (n) return n; }
             for (let p = v; p; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return p;
           }
           return null;
@@ -69,20 +72,42 @@ internal static class PageScripts
           const target = document.elementFromPoint(at.clientX, at.clientY) || document.body;
           target.dispatchEvent(new PointerEvent('pointermove', at));
           target.dispatchEvent(new MouseEvent('mousemove', at));
+          // Pressed as a mouse would: Plex ignores a script's click() on its player buttons and takes a pointer press
+          // (measured 2026-11-29); a plain button still gets its click.
           setTimeout(() => {
             for (const b of layer.querySelectorAll('button'))
-              if ((b.getAttribute('aria-label') || b.textContent || '').trim() === want) { b.click(); return; }
+              if ((b.getAttribute('aria-label') || b.textContent || '').trim() === want) {
+                const r = b.getBoundingClientRect();
+                const down = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse',
+                  isPrimary: true, clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2) };
+                const up = Object.assign({}, down, { buttons: 0 });
+                b.dispatchEvent(new PointerEvent('pointerdown', down));
+                b.dispatchEvent(new MouseEvent('mousedown', down));
+                b.dispatchEvent(new PointerEvent('pointerup', up));
+                b.dispatchEvent(new MouseEvent('mouseup', up));
+                b.dispatchEvent(new MouseEvent('click', up));
+                return;
+              }
           }, 400);
           return true;
         })()
         """;
 
     /// <summary>Whether a player layer is open over the page (Prime Video's player).</summary>
-    public static readonly string InPlayer = InPlayerScript.Replace("__LAYER__", PlayerLayerScript);
+    public static readonly string InPlayer = InPlayerWith(null);
 
-    /// <summary>Presses the player layer's button with this label, after showing its controls; false when no player is open.</summary>
-    public static string PressPlayerButton(string label) =>
-        PlayerButtonScript.Replace("__LAYER__", PlayerLayerScript).Replace("__LABEL__", JsonSerializer.Serialize(label));
+    /// <summary>Whether a player layer is open, counting the one the app's PlayerLayer (a CSS selector, or null) names.</summary>
+    public static string InPlayerWith(string? playerLayer) => InPlayerScript.Replace("__LAYER__", Layer(playerLayer));
+
+    /// <summary>
+    /// Presses the player layer's button with this label, after showing its controls; false when no player is open.
+    /// PlayerLayer (a CSS selector, or null) names a player that is not fixed (Plex's).
+    /// </summary>
+    public static string PressPlayerButton(string label, string? playerLayer = null) =>
+        PlayerButtonScript.Replace("__LAYER__", Layer(playerLayer)).Replace("__LABEL__", JsonSerializer.Serialize(label));
+
+    // The selector goes in as a JSON string, so no selector can end the script.
+    private static string Layer(string? playerLayer) => PlayerLayerScript.Replace("__PLAYER_LAYER__", Json(playerLayer));
 
     // Runs in every page before its own scripts, when the document has no root element at all (measured in Chromium:
     // documentElement and head are both null). So it waits for the root element, then adds the style once. WebView2

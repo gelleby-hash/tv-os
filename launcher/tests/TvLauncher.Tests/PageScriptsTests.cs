@@ -87,6 +87,11 @@ public sealed class PageScriptsTests
         Assert.Contains("const PLAYER_EXPAND = null;", none);
         Assert.Contains("const PLAYER_EXPAND = \"[data-testid=\\u0022e\\u0022]\";", PageScripts.ArrowNav(null, null, null, "[data-testid=\"e\"]"));
         Assert.DoesNotContain("__PLAYER_EXPAND__", none);
+        // The player check and the player button take the app's PlayerLayer too (Plex's player is not fixed).
+        Assert.Contains("const named = null;", PageScripts.InPlayer);
+        Assert.Contains("const named = \"[class*=\\u0022P\\u0022]\";", PageScripts.InPlayerWith("[class*=\"P\"]"));
+        Assert.Contains("const named = \"[class*=\\u0022P\\u0022]\";", PageScripts.PressPlayerButton("Close Player", "[class*=\"P\"]"));
+        Assert.DoesNotContain("__PLAYER_LAYER__", PageScripts.PressPlayerButton("Close Player"));
         var script = PageScripts.ArrowNav(null, "[class*=\"p\"] </script>", "[data-testid=\"x\"]");
         Assert.Contains("const PLAYER_LAYER = \"[class*=\\u0022p\\u0022] \\u003C/script\\u003E\";", script);
         Assert.Contains("const FOCUS_FIRST = \"[data-testid=\\u0022x\\u0022]\";", script);

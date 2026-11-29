@@ -89,6 +89,7 @@
       "PlayerLayer": "[class*=\"Player-fullPlayerContainer\"]",
       "FocusFirst": "[data-testid=\"preplay-play\"]",
       "PlayerExpand": "[data-testid=\"expandPlayerButton\"]",
+      "PlayerBack": "Close Player",
       "Icon": "icons/plex.svg"
     }
   ],

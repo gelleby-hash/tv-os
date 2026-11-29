@@ -701,6 +701,35 @@ public sealed class AppSwitcherTests
         Assert.Equal(["disney.goBack"], _calls);
     }
 
+    // Plex plays in a layer at its title page's address: Back went back in history and left the film playing, with sound,
+    // in Plex's bar at the bottom (2026-11-29). Its own Close Player stops the film and shows the title page.
+    [Fact]
+    public async Task Back_InPlexsPlayer_PressesItsClosePlayerButton_NotHistory()
+    {
+        var sw = Switcher();
+        await sw.OpenAsync("plex");
+        View("plex").CanGoBack = true;
+        View("plex").InPlayer = true;
+        _calls.Clear();
+
+        await sw.BackAsync();
+
+        Assert.Equal(["plex.playerButton Close Player"], _calls);
+    }
+
+    [Fact]
+    public async Task Back_OnPlexsPages_GoesBackInHistory()
+    {
+        var sw = Switcher();
+        await sw.OpenAsync("plex");
+        View("plex").CanGoBack = true;
+        _calls.Clear();
+
+        await sw.BackAsync();
+
+        Assert.Equal(["plex.playerButton Close Player", "plex.goBack"], _calls);
+    }
+
     // The remote's next key in Prime's player: its own Next Episode button (owner, 2026-11-15).
     [Fact]
     public async Task Next_InPrime_PressesItsNextEpisodeButton()

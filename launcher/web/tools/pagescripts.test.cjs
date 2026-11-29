@@ -285,14 +285,14 @@ test('exit when empty: it watches the whole document, so a root added later is s
 // over its title page, at the page's own address, so going back in history from its player left the season the
 // viewer had picked for the series' first (2026-11-15); Escape closes the player and keeps the page. Its controls are
 // in the page only after pointer activity (measured 2026-11-15), so a button is pressed a moment after a pointer move.
-const playerScript = (name, label) => {
+const playerScript = (name, label, named = null) => {
   const layer = source.match(/PlayerLayerScript = """\r?\n([\s\S]*?)\r?\n\s*""";/);
   const m = source.match(new RegExp(name + String.raw` = """\r?\n([\s\S]*?)\r?\n\s*""";`));
   assert.ok(layer && m, name + ' and PlayerLayerScript found in PageScripts.cs');
-  return m[1].replace('__LAYER__', layer[1]).replace('__LABEL__', JSON.stringify(label));
+  return m[1].replace('__LAYER__', layer[1].replace('__PLAYER_LAYER__', JSON.stringify(named))).replace('__LABEL__', JSON.stringify(label));
 };
 
-function fakeLayerPage({ fixed = true, size = [1920, 1080], controls = [] } = {}) {
+function fakeLayerPage({ fixed = true, size = [1920, 1080], controls = [], layerClass = '' } = {}) {
   const el = (tag, style = {}, rect = [0, 0, 0, 0]) => ({ tagName: tag, style: Object.assign({ position: 'static' }, style), parentElement: null, events: [],
     getBoundingClientRect: () => ({ width: rect[2], height: rect[3] }), dispatchEvent(e) { this.events.push(e.type); return true; } });
   const body = el('BODY');
@@ -300,13 +300,17 @@ function fakeLayerPage({ fixed = true, size = [1920, 1080], controls = [] } = {}
   layer.parentElement = body;
   const video = el('VIDEO', {}, [0, 0, ...size]);
   video.parentElement = layer;
-  const buttons = controls.map(label => Object.assign(el('BUTTON'), { label, clicked: 0, textContent: '', getAttribute: (n) => (n === 'aria-label' ? label : null), click() { this.clicked++; } }));
+  layer.className = layerClass;
+  // Only the selector the tests use: [class*="part"].
+  video.closest = (sel) => { const m = sel.match(/^\[class\*="([^"]*)"\]$/); for (let e = video; e; e = e.parentElement) if (m && (e.className || '').includes(m[1])) return e; return null; };
+  const buttons = controls.map(label => Object.assign(el('BUTTON', {}, [0, 0, 30, 30]), { label, clicked: 0, textContent: '', getAttribute: (n) => (n === 'aria-label' ? label : null),
+    click() { this.clicked++; }, dispatchEvent(e) { this.events.push(e.type); if (e.type === 'click') this.clicked++; return true; } }));
   layer.querySelectorAll = (sel) => (sel === 'button' ? page.shown ? buttons : [] : []);
   const timers = [];
   const page = { shown: false, body, layer, buttons, timers };
   page.ctx = vm.createContext({
     document: { body, querySelectorAll: (sel) => (sel === 'video' ? [video] : []), elementFromPoint: () => body },
-    innerWidth: 1920, innerHeight: 1080, Math,
+    innerWidth: 1920, innerHeight: 1080, Math, window: {},
     getComputedStyle: (e) => e.style,
     MouseEvent: class { constructor(type, init) { this.type = type; Object.assign(this, init); } },
     PointerEvent: class { constructor(type, init) { this.type = type; Object.assign(this, init); } },
@@ -346,4 +350,23 @@ test('player button: no button with that label once the controls are there (an a
   p.shown = true;
   p.timers[0].fn();
   assert.equal(p.buttons[0].clicked, 0);
+});
+
+// Plex's player is a layer that is not fixed, at the title page's address (2026-11-29): the app's PlayerLayer names it,
+// so Back can press its Close Player.
+test('in player: a video filling the screen in the layer PlayerLayer names is a player, though not fixed; small, or without the setting, not', () => {
+  const named = '[class*="Player-fullPlayerContainer"]';
+  assert.equal(fakeLayerPage({ fixed: false, layerClass: 'Player-fullPlayerContainer-wBDz23' }).run(playerScript('InPlayerScript', undefined, named)), true);
+  assert.equal(fakeLayerPage({ fixed: false, layerClass: 'Player-fullPlayerContainer-wBDz23' }).run(playerScript('InPlayerScript')), false);
+  assert.equal(fakeLayerPage({ fixed: false, layerClass: 'Player-miniPlayerContainer-mixkS9', size: [142, 80] }).run(playerScript('InPlayerScript', undefined, named)), false);
+});
+
+test('player button: in the layer PlayerLayer names, Close Player is pressed after the pointer move', () => {
+  const p = fakeLayerPage({ fixed: false, layerClass: 'Player-fullPlayerContainer-wBDz23', controls: ['Pause', 'Close Player'] });
+  assert.equal(p.run(playerScript('PlayerButtonScript', 'Close Player', '[class*="Player-fullPlayerContainer"]')), true);
+  p.shown = true;
+  p.timers[0].fn();
+  assert.deepEqual(p.buttons.map(b => b.clicked), [0, 1]);
+  // Plex ignores a script's click() on its player buttons and takes a pointer press (measured 2026-11-29).
+  assert.deepEqual(p.buttons[1].events, ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']);
 });

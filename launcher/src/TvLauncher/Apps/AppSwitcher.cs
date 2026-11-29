@@ -115,7 +115,8 @@ public sealed class AppSwitcher(
     /// through its history, and home once it has none. A <see cref="BackMode.Page"/> app gets Escape and handles
     /// Back itself, however far back it is: only Home, or the page asking to close, leaves it. An app with a
     /// <c>BackPage</c> (Netflix's "Who's watching?", owner 2026-11-21) opens it once no history is left, and leaves
-    /// while it shows (<c>BackPageMark</c>). Nothing on the home screen.
+    /// while it shows (<c>BackPageMark</c>). In an app with <c>PlayerBack</c>, Back with its player open presses that
+    /// player button (Plex's Close Player). Nothing on the home screen.
     /// </summary>
     public async Task BackAsync()
     {
@@ -130,6 +131,10 @@ public sealed class AppSwitcher(
                 await PressEscapeAsync(view);
             else if (entry.PlayerEscape && await InPlayerAsync(view))
                 await PressEscapeAsync(view);
+            else if (entry.PlayerBack is { } close && await PressPlayerButtonAsync(view, close))
+            {
+                // Pressed in the player (Plex's Close Player): the page stays where it is.
+            }
             else if (entry.BackPageMark is { } mark && await ShowsAsync(view, mark))
                 await LeaveAndShowHomeAsync();
             else if (view.CanGoBack)
@@ -182,6 +187,21 @@ public sealed class AppSwitcher(
         catch (TimeoutException)
         {
             log?.Invoke($"back {view.Id}: the page check timed out");
+            return false;
+        }
+    }
+
+    // Presses the player's button for Back (PlayerBack), capped like a key press: false with no player open, or when the
+    // page does not answer in time, and Back goes on as before.
+    private async Task<bool> PressPlayerButtonAsync(IAppView view, string label)
+    {
+        try
+        {
+            return await view.PressPlayerButtonAsync(label).WaitAsync(_pauseTimeout, _time);
+        }
+        catch (TimeoutException)
+        {
+            log?.Invoke($"back {view.Id}: the player button timed out");
             return false;
         }
     }

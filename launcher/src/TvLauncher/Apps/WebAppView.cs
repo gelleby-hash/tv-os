@@ -180,7 +180,7 @@ public sealed class WebAppView : IAppView
 
     public Task DirectPauseAsync() => Core.ExecuteScriptAsync(PageScripts.DirectPause);
 
-    public async Task<bool> InPlayerAsync() => await Core.ExecuteScriptAsync(PageScripts.InPlayer) == "true";
+    public async Task<bool> InPlayerAsync() => await Core.ExecuteScriptAsync(PageScripts.InPlayerWith(_entry.PlayerLayer)) == "true";
 
     // Prime Video draws its controls only for a real mouse move (measured 2026-11-15), so one goes first, and only in
     // its player: on a title page a mouse move opens the hover card of the item under it.
@@ -192,7 +192,7 @@ public sealed class WebAppView : IAppView
         var y = Math.Round(_webView.ActualHeight / 2);
         await MovePointerAsync(x - 1, y);
         await MovePointerAsync(x + 1, y);
-        return await Core.ExecuteScriptAsync(PageScripts.PressPlayerButton(label)) == "true";
+        return await Core.ExecuteScriptAsync(PageScripts.PressPlayerButton(label, _entry.PlayerLayer)) == "true";
     }
 
     // A real mouse move inside the page, through DevTools: the page sees a trusted event, and Windows' pointer stays put.

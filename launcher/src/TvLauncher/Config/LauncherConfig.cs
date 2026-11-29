@@ -45,7 +45,8 @@ public sealed record AppEntry(
     string? BackPageMark = null,
     string? PlayerLayer = null,
     string? FocusFirst = null,
-    string? PlayerExpand = null);
+    string? PlayerExpand = null,
+    string? PlayerBack = null);
 
 /// <summary>An app the family picks on the home row, with one or more versions; the first is the default.</summary>
 public sealed record AppDefinition(string Id, string Name, string? Icon, IReadOnlyList<AppEntry> Versions)
@@ -310,7 +311,8 @@ public sealed class LauncherConfig
             string.IsNullOrWhiteSpace(a.BackPageMark) ? null : a.BackPageMark.Trim(),
             string.IsNullOrWhiteSpace(a.PlayerLayer) ? null : a.PlayerLayer.Trim(),
             string.IsNullOrWhiteSpace(a.FocusFirst) ? null : a.FocusFirst.Trim(),
-            string.IsNullOrWhiteSpace(a.PlayerExpand) ? null : a.PlayerExpand.Trim());
+            string.IsNullOrWhiteSpace(a.PlayerExpand) ? null : a.PlayerExpand.Trim(),
+            string.IsNullOrWhiteSpace(a.PlayerBack) ? null : a.PlayerBack.Trim());
     }
 
     // Missing means no configured place: the viewer's choice or Windows location decides (LocationResolver).
@@ -471,6 +473,9 @@ public sealed class LauncherConfig
         // video starts soon after the viewer's OK while the player is small (Plex starts new playback in its bar at
         // the bottom while that bar is open, and the bar's Expand Player is for a mouse, 2026-11-29).
         public string? PlayerExpand { get; set; }
+        // The label of the player's button Back presses while its player is open (Plex: "Close Player"; Back went back in
+        // history and left the film playing, with sound, in Plex's bar at the bottom, 2026-11-29). Elsewhere Back is as before.
+        public string? PlayerBack { get; set; }
         // The versions of this app, each read with the rules of an app's own fields (a Url and the rest).
         public List<RawApp?>? Versions { get; set; }
 

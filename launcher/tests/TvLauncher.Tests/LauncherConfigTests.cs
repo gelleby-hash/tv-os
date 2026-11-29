@@ -940,10 +940,12 @@ public sealed class LauncherConfigTests : IDisposable
         Assert.Null(plain.PlayerLayer);
         Assert.Null(plain.FocusFirst);
         Assert.Null(plain.PlayerExpand);
+        Assert.Null(plain.PlayerBack);
         var set = LauncherConfig.Load(Write(OneApp(GoodFields
             + ", \"PlayerLayer\": \" [class*=\\\"Player\\\"] \", \"FocusFirst\": \" [data-testid=\\\"x\\\"] \", \"PlayerExpand\": \" [data-testid=\\\"e\\\"] \""))).Apps.Single().Default;
         Assert.Equal("[class*=\"Player\"]", set.PlayerLayer);
         Assert.Equal("[data-testid=\"e\"]", set.PlayerExpand);
+        Assert.Equal("Close Player", LauncherConfig.Load(Write(OneApp(GoodFields + ", \"PlayerBack\": \" Close Player \""))).Apps.Single().Default.PlayerBack);
         Assert.Equal("[data-testid=\"x\"]", set.FocusFirst);
     }
 
@@ -958,6 +960,8 @@ public sealed class LauncherConfigTests : IDisposable
         Assert.Equal("[data-testid=\"preplay-play\"]", plex.FocusFirst);
         // It opens new playback in its bar at the bottom while that bar is open, whose Expand Player is for a mouse.
         Assert.Equal("[data-testid=\"expandPlayerButton\"]", plex.PlayerExpand);
+        // Back left a playing film playing in that bar; its Close Player stops it (2026-11-29).
+        Assert.Equal("Close Player", plex.PlayerBack);
         Assert.Equal(4, plex.BoostGain);
         Assert.Contains("--autoplay-policy=no-user-gesture-required", plex.BrowserArgs);
         Assert.True(plex.ArrowNav);
@@ -966,6 +970,7 @@ public sealed class LauncherConfigTests : IDisposable
             Assert.Null(other.PlayerLayer);
             Assert.Null(other.FocusFirst);
             Assert.Null(other.PlayerExpand);
+            Assert.Null(other.PlayerBack);
         }
     }
 
