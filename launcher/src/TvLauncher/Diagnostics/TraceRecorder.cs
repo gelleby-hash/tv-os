@@ -23,9 +23,11 @@ public sealed class TraceTaskException(string message, bool missing) : Exception
 /// The verbose log's Trace part. Windows Performance Recorder needs administrator rights and the launcher has none, so
 /// two scheduled tasks running with highest privileges do the recording (setup\minipc-verbose-trace.ps1 makes them,
 /// trace\verbose-trace.ps1 is what they run): <see cref="StartTask"/> starts a recording kept in memory, and
-/// <see cref="SaveTask"/> saves it to the traces folder and starts it again. The launcher writes the reason to
-/// <see cref="RequestFile"/> before a save, and each task answers in <see cref="ResultFile"/>, which the launcher waits
-/// for up to <see cref="ResultWait"/>. One at a time (a trigger meanwhile is busy), within the day's limits
+/// <see cref="SaveTask"/> saves it and starts it again. The launcher writes the reason to <see cref="RequestFile"/> in
+/// its own verbose traces folder before a save (the tasks only read it), and each task answers in
+/// <see cref="ResultFile"/> in <see cref="OutputFolder"/>, beside the saved traces, which the launcher waits for up to
+/// <see cref="ResultWait"/>. Only administrators can write in that folder (the setup script sets it so; the launcher
+/// may read and delete its files), so nothing the launcher's user does can steer the tasks' writes elsewhere. One at a time (a trigger meanwhile is busy), within the day's limits
 /// (<see cref="TraceTriggers"/>). Each trigger gets one line through the log action, and so does a failed start; with no
 /// task at all the first failure says so and Windows is not asked again this run. Never throws, and never works on the
 /// calling thread.
@@ -36,6 +38,10 @@ public sealed class TraceRecorder
     public const string SaveTask = "TvLauncherTraceSave";
     public const string RequestFile = "request.txt";
     public const string ResultFile = "last-result.txt";
+
+    /// <summary>Where the tasks save the traces and their answers: C:\ProgramData\TvLauncher\traces.</summary>
+    public static readonly string OutputFolder =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "TvLauncher", "traces");
     public static readonly TimeSpan ResultWait = TimeSpan.FromSeconds(60);
 
     private const string NoTask = "failed: no trace task";
@@ -43,7 +49,8 @@ public sealed class TraceRecorder
     private static readonly TimeSpan PollEvery = TimeSpan.FromMilliseconds(250);
 
     private readonly ITraceTasks _tasks;
-    private readonly string _folder;
+    private readonly string _requests;
+    private readonly string _output;
     private readonly bool _on;
     private readonly Action<string> _log;
     private readonly TimeProvider _time;
@@ -52,10 +59,11 @@ public sealed class TraceRecorder
     private bool _noTask;
 
     /// <summary><paramref name="log"/> gets the part's lines without the part's name, from any thread.</summary>
-    public TraceRecorder(ITraceTasks tasks, string tracesFolder, bool traceOn, Action<string> log, TimeProvider? time = null)
+    public TraceRecorder(ITraceTasks tasks, string requestFolder, string outputFolder, bool traceOn, Action<string> log, TimeProvider? time = null)
     {
         _tasks = tasks;
-        _folder = tracesFolder;
+        _requests = requestFolder;
+        _output = outputFolder;
         _on = traceOn;
         _log = log;
         _time = time ?? TimeProvider.System;
@@ -139,12 +147,17 @@ public sealed class TraceRecorder
     {
         try
         {
-            Directory.CreateDirectory(_folder);
-            var result = Path.Combine(_folder, ResultFile);
+            // The setup script makes it; without it the task has nowhere to answer.
+            if (!Directory.Exists(_output))
+                return $"failed: no folder {_output} (set up with setup\\minipc-verbose-trace.ps1)";
+            var result = Path.Combine(_output, ResultFile);
             // An answer left from before is not this one's.
             File.Delete(result);
             if (reason is { } r)
-                File.WriteAllText(Path.Combine(_folder, RequestFile), TraceTriggers.Name(r));
+            {
+                Directory.CreateDirectory(_requests);
+                File.WriteAllText(Path.Combine(_requests, RequestFile), TraceTriggers.Name(r));
+            }
             await _tasks.RunAsync(task);
             var started = _time.GetTimestamp();
             while (true)
@@ -194,7 +207,7 @@ public sealed class TraceRecorder
         }
     }
 
-    // The traces folder is the launcher's own, so anything could have written the answer: one short line of it.
+    // One short line of the answer, however long or odd what is in the file.
     private static string Cut(string text)
     {
         var line = string.Join(' ', text.Split(['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries));

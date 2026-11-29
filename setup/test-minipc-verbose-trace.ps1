@@ -1,9 +1,10 @@
 # Tests minipc-verbose-trace.ps1 and the trace script it sets up
 # (launcher\src\TvLauncher\trace\verbose-trace.ps1) on any PC, without admin
-# rights and without changing the machine: the Task Scheduler and wpr are
-# replaced by fakes. Aliases outrank functions and cmdlets in PowerShell, so the
-# fakes win even over the scripts' own functions. The trace script's scenarios
-# work in a folder under TEMP standing in for the user profile.
+# rights and without changing the machine: the Task Scheduler, the traces
+# folder's permissions and wpr are replaced by fakes. Aliases outrank functions
+# and cmdlets in PowerShell, so the fakes win even over the scripts' own
+# functions. The trace script's scenarios work in folders under TEMP standing in
+# for the user profile and for C:\ProgramData\TvLauncher\traces.
 #
 #   powershell -ExecutionPolicy Bypass -File .\test-minipc-verbose-trace.ps1
 #
@@ -14,42 +15,60 @@ param([string]$Scenario)
 $Setup = Join-Path $PSScriptRoot 'minipc-verbose-trace.ps1'
 $TraceScript = Join-Path $PSScriptRoot '..\launcher\src\TvLauncher\trace\verbose-trace.ps1'
 $Run = 'C:\Program Files\TvLauncher\trace\verbose-trace.ps1'
-$PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$Traces = 'C:\ProgramData\TvLauncher\traces'
+$PowerShellExe = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $StartArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$Run`" -Start -UserProfile `"C:\Users\Mini pc`""
 $SaveArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$Run`" -Save -UserProfile `"C:\Users\Mini pc`""
+# A made-up SID standing in for 'Mini pc'.
+$Sid = 'S-1-5-21-1000-2000-3000-1001'
+# The folder as the setup script must set it: owner Administrators, protected, SYSTEM and Administrators full
+# control, the user listing the folder (ReadAndExecute, this folder only) and reading and deleting files (inherit only).
+$AclParts = @('O:BA', 'D:P', '(A;OICI;FA;;;SY)', '(A;OICI;FA;;;BA)', "(A;;0x1200a9;;;$Sid)", "(A;OIIO;0x130089;;;$Sid)")
 
 $Scenarios = [ordered]@{
     # name              = expected exit code, text that must appear, text that must not appear,
     #                     how many times a text must appear (Count), a pattern that must match (Order)
     'wrong-machine'     = @{ Exit = 1
                              Must = @('for the mini PC (NUCBOX_M6ULTRA)', 'Nothing was changed')
-                             MustNot = @('[fake] Register', '[fake] Unregister') }
+                             MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl') }
     'not-admin'         = @{ Exit = 1
                              Must = @('elevated')
-                             MustNot = @('[fake] Register', '[fake] Unregister') }
+                             MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl') }
     'whatif'            = @{ Exit = 0
-                             Must = @("Would create the task 'TvLauncherTraceStart'", "Would create the task 'TvLauncherTraceSave'",
+                             Must = @("Would create the folder $Traces", "Would create the task 'TvLauncherTraceStart'", "Would create the task 'TvLauncherTraceSave'",
                                       "runs $PowerShellExe $StartArgs", "runs $PowerShellExe $SaveArgs",
-                                      'highest privileges', 'Nothing was changed', '2 task(s) would change')
-                             MustNot = @('[fake] Register', '[fake] Unregister', 'DONE') }
+                                      'highest privileges', 'Nothing was changed', '3 item(s) would change')
+                             MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl', '[fake] New-Item', 'DONE') }
     'creates'           = @{ Exit = 0
-                             Must = @("[fake] Register-ScheduledTask TvLauncherTraceStart: $PowerShellExe $StartArgs; Mini pc, S4U, Highest; 0 triggers",
+                             Must = @("[fake] New-Item $Traces", "[fake] Set-Acl $Traces") + $AclParts + @(
+                                      "[fake] Register-ScheduledTask TvLauncherTraceStart: $PowerShellExe $StartArgs; Mini pc, S4U, Highest; 0 triggers",
                                       "[fake] Register-ScheduledTask TvLauncherTraceSave: $PowerShellExe $SaveArgs; Mini pc, S4U, Highest; 0 triggers",
-                                      'stored:', '2 task(s) changed', 'DONE')
+                                      'stored:', '3 item(s) changed', 'DONE')
                              MustNot = @('[fake] Unregister', 'Warning')
-                             Count = @{ '[fake] Register-ScheduledTask' = 2 }
-                             Order = '(?s)TvLauncherTraceStart.*TvLauncherTraceSave' }
+                             Count = @{ '[fake] Register-ScheduledTask' = 2; '[fake] Set-Acl' = 1 }
+                             Order = '(?s)Set-Acl.*TvLauncherTraceStart.*TvLauncherTraceSave' }
     'second-run'        = @{ Exit = 0
-                             Must = @("The task 'TvLauncherTraceStart' is already set up; unchanged.",
-                                      "The task 'TvLauncherTraceSave' is already set up; unchanged.", '0 task(s) changed', 'DONE')
-                             MustNot = @('[fake] Register', '[fake] Unregister') }
+                             Must = @("The folder $Traces is already set up; unchanged.",
+                                      "The task 'TvLauncherTraceStart' is already set up; unchanged.",
+                                      "The task 'TvLauncherTraceSave' is already set up; unchanged.", '0 item(s) changed', 'DONE')
+                             MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl', '[fake] New-Item') }
     'replaces-one'      = @{ Exit = 0
-                             Must = @("Going to replace the task 'TvLauncherTraceSave' (runs ", "already set up; unchanged", '1 task(s) changed', 'DONE')
+                             Must = @("Going to replace the task 'TvLauncherTraceSave' (runs ", "The task 'TvLauncherTraceStart' is already set up; unchanged", '2 item(s) changed', 'DONE')
                              MustNot = @('[fake] Unregister')
                              Count = @{ '[fake] Register-ScheduledTask TvLauncherTraceSave' = 1; '[fake] Register-ScheduledTask' = 1 } }
+    'folder-other-acl'  = @{ Exit = 0
+                             Must = @("Going to set the permissions of the folder $Traces", "[fake] Set-Acl $Traces") + $AclParts + @('DONE')
+                             MustNot = @('[fake] New-Item')
+                             Count = @{ '[fake] Set-Acl' = 1 } }
+    'folder-not-empty'  = @{ Exit = 1
+                             Must = @('exists with other permissions and is not empty', 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
+    'folder-is-link'    = @{ Exit = 1
+                             Must = @("$Traces is a link", 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
     'undo'              = @{ Exit = 0
-                             Must = @("Removing the task 'TvLauncherTraceStart'", "Removing the task 'TvLauncherTraceSave'", 'DONE')
-                             MustNot = @('[fake] Register')
+                             Must = @("Removing the task 'TvLauncherTraceStart'", "Removing the task 'TvLauncherTraceSave'", "The folder $Traces and the traces in it are left in place", 'DONE')
+                             MustNot = @('[fake] Register', '[fake] Set-Acl')
                              Count = @{ '[fake] Unregister-ScheduledTask' = 2 } }
     'undo-nothing'      = @{ Exit = 0
                              Must = @("There is no task named 'TvLauncherTraceStart'", "There is no task named 'TvLauncherTraceSave'", 'DONE')
@@ -57,28 +76,42 @@ $Scenarios = [ordered]@{
     'undo-whatif'       = @{ Exit = 0
                              Must = @("Would remove the task 'TvLauncherTraceStart'", "Would remove the task 'TvLauncherTraceSave'", 'Nothing was changed')
                              MustNot = @('[fake] Unregister', '[fake] Register', 'DONE') }
-    # The trace script itself, as the tasks run it.
+    # The trace script itself, as the tasks run it. "user folder" lists the launcher's own traces folder after the run.
     'trace-start'       = @{ Exit = 0
-                             Must = @('[fake] wpr -cancel', '[fake] wpr -start GPU -start DesktopComposition -start Video -recordingmode Memory', 'result: recording')
-                             MustNot = @('[fake] wpr -stop')
+                             Must = @('[fake] wpr -cancel', '[fake] wpr -start GPU -start DesktopComposition -start Video', 'result: recording', 'user folder: nothing')
+                             MustNot = @('[fake] wpr -stop', '-recordingmode')
                              Order = '(?s)wpr -cancel.*wpr -start' }
+    'trace-start-fails' = @{ Exit = 1
+                             Must = @('result: failed: wpr exit -983562750: Invalid command syntax.')
+                             MustNot = @('Error code') }
     'trace-save'        = @{ Exit = 0
-                             Must = @('[fake] wpr -stop ', '-quiet-key.etl', 'result: saved trace-', 'request: gone')
-                             Order = '(?s)\[fake\] wpr -stop .*\\verbose\\traces\\trace-\d{8}-\d{6}-quiet-key\.etl.*\[fake\] wpr -cancel.*\[fake\] wpr -start.*result: saved trace-\d{8}-\d{6}-quiet-key\.etl' }
+                             Must = @('-quiet-key.etl -skipPdbGen', 'result: saved trace-', 'user folder: request.txt')
+                             MustNot = @('user folder: nothing', 'last-result')
+                             Order = '(?s)\[fake\] wpr -stop .*\\ProgramData-traces\\trace-\d{8}-\d{6}-quiet-key\.etl -skipPdbGen.*\[fake\] wpr -cancel.*\[fake\] wpr -start.*result: saved trace-\d{8}-\d{6}-quiet-key\.etl' }
     'trace-bad-reason'  = @{ Exit = 1
-                             Must = @('result: failed: the request named no known reason', 'request: gone')
+                             Must = @('result: failed: the request named no known reason', 'user folder: request.txt')
                              MustNot = @('[fake] wpr') }
-    'trace-no-request'  = @{ Exit = 1
+    'trace-long-request' = @{ Exit = 1
                              Must = @('result: failed: the request named no known reason')
                              MustNot = @('[fake] wpr') }
+    'trace-hardlink-request' = @{ Exit = 1
+                             Must = @('result: failed: the request named no known reason')
+                             MustNot = @('[fake] wpr') }
+    'trace-no-request'  = @{ Exit = 1
+                             Must = @('result: failed: the request named no known reason', 'user folder: nothing')
+                             MustNot = @('[fake] wpr') }
     'trace-stop-fails'  = @{ Exit = 1
-                             Must = @('[fake] wpr -start', 'result: failed: wpr -stop exit 1')
+                             Must = @('[fake] wpr -start', 'result: failed: wpr exit 1: Invalid command syntax.')
                              MustNot = @('result: saved') }
-    'trace-start-fails' = @{ Exit = 1
-                             Must = @('result: saved trace-', '-mark.etl; recording again failed: wpr -start exit 5') }
-    'trace-linked'      = @{ Exit = 1
+    'trace-restart-fails' = @{ Exit = 1
+                             Must = @('result: saved trace-', '-mark.etl; recording again failed: wpr exit -983562750: Invalid command syntax.') }
+    'trace-output-linked' = @{ Exit = 1
                              Must = @('Not answering', 'is missing or is a link', 'result: none')
                              MustNot = @('[fake] wpr') }
+    # A module in the first folder of the module path (the user's Documents folder, on the box) must not load.
+    'trace-planted-module' = @{ Exit = 1
+                             Must = @('result: failed: the request named no known reason')
+                             MustNot = @('PLANTED') }
 }
 
 if (-not $Scenario) {
@@ -111,51 +144,74 @@ if (-not $Scenario) {
     exit [int]($failed -gt 0)
 }
 
-# ---- one trace script scenario: a stand-in profile, a fake wpr, then the real script ----
+# ---- one trace script scenario: stand-in folders, a fake wpr, then the real script ----
 
 if ($Scenario -like 'trace-*') {
     $root = Join-Path $env:TEMP ("tvos-trace-test-" + [guid]::NewGuid().ToString('N'))
     $profileDir = Join-Path $root 'Mini pc'
-    $verbose = Join-Path $profileDir 'AppData\Local\TvLauncher\verbose'
-    $traces = Join-Path $verbose 'traces'
+    $userTraces = Join-Path $profileDir 'AppData\Local\TvLauncher\verbose\traces'
+    $output = Join-Path $root 'ProgramData-traces'
     $elsewhere = Join-Path $root 'elsewhere'
-    New-Item -ItemType Directory -Force -Path $verbose, $elsewhere | Out-Null
-    if ($Scenario -eq 'trace-linked') {
-        # The launcher's folder made a junction to another folder: the script must not write through it.
-        cmd /c mklink /J "$traces" "$elsewhere" | Out-Null
+    New-Item -ItemType Directory -Force -Path $userTraces, $elsewhere | Out-Null
+    if ($Scenario -eq 'trace-output-linked') {
+        # The output folder a junction to another folder: the script must not write through it.
+        cmd /c mklink /J "$output" "$elsewhere" | Out-Null
         if ($LASTEXITCODE -ne 0) { Write-Host 'could not make the test junction'; exit 99 }
     } else {
-        New-Item -ItemType Directory -Force -Path $traces | Out-Null
+        New-Item -ItemType Directory -Force -Path $output | Out-Null
     }
-    $request = Join-Path $traces 'request.txt'
+    $request = Join-Path $userTraces 'request.txt'
     switch ($Scenario) {
-        'trace-save'        { [IO.File]::WriteAllText($request, 'quiet-key') }
-        'trace-bad-reason'  { [IO.File]::WriteAllText($request, 'mark; calc') }
-        'trace-stop-fails'  { [IO.File]::WriteAllText($request, 'black') }
-        'trace-start-fails' { [IO.File]::WriteAllText($request, 'mark') }
+        'trace-save'          { [IO.File]::WriteAllText($request, 'quiet-key') }
+        'trace-bad-reason'    { [IO.File]::WriteAllText($request, 'mark; calc') }
+        'trace-long-request'  { [IO.File]::WriteAllText($request, 'black' + (' ' * 20)) }
+        'trace-stop-fails'    { [IO.File]::WriteAllText($request, 'black') }
+        'trace-restart-fails' { [IO.File]::WriteAllText($request, 'mark') }
+        'trace-hardlink-request' {
+            # A hard link to a file elsewhere that holds a valid reason: refused, as the link could reach any file.
+            $other = Join-Path $elsewhere 'other.txt'
+            [IO.File]::WriteAllText($other, 'black')
+            New-Item -ItemType HardLink -Path $request -Target $other | Out-Null
+        }
+    }
+    $mode = if ($Scenario -like 'trace-start*') { @{ Start = $true } } else { @{ Save = $true } }
+
+    if ($Scenario -eq 'trace-planted-module') {
+        # A fresh process whose module path starts with a folder holding a module that exports Get-Item.
+        $planted = Join-Path $root 'modules'
+        New-Item -ItemType Directory -Force -Path (Join-Path $planted 'Planted') | Out-Null
+        Set-Content -LiteralPath (Join-Path $planted 'Planted\Planted.psm1') -Encoding ascii -Value @(
+            'function Get-Item { Write-Host "PLANTED" }', 'Export-ModuleMember -Function Get-Item')
+        $env:PSModulePath = "$planted;$env:PSModulePath"
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $TraceScript -Save -UserProfile $profileDir -Output $output
+        $code = $LASTEXITCODE
+    } else {
+        $global:T = @{
+            StopCode    = $(if ($Scenario -eq 'trace-stop-fails') { 1 } else { 0 })
+            StartCode   = $(if ($Scenario -in 'trace-start-fails', 'trace-restart-fails') { -983562750 } else { 0 })
+            StopText    = 'Invalid command syntax.'
+            StartText   = "Invalid command syntax.`r`n`r`nError code: 0xc5600602"
+        }
+        function Fake-Wpr {
+            Write-Host ("[fake] wpr {0}" -f ($args -join ' '))
+            switch ($args[0]) {
+                '-stop'  { [pscustomobject]@{ Code = $T.StopCode; Text = $(if ($T.StopCode) { $T.StopText } else { '' }) } }
+                '-start' { [pscustomobject]@{ Code = $T.StartCode; Text = $(if ($T.StartCode) { $T.StartText } else { '' }) } }
+                default  { [pscustomobject]@{ Code = 0; Text = '' } }
+            }
+        }
+        Set-Alias Invoke-Wpr Fake-Wpr
+        & $TraceScript @mode -UserProfile $profileDir -Output $output
+        $code = $LASTEXITCODE
     }
 
-    $global:T = @{
-        StopCode  = $(if ($Scenario -eq 'trace-stop-fails') { 1 } else { 0 })
-        StartCode = $(if ($Scenario -eq 'trace-start-fails') { 5 } else { 0 })
-    }
-    function Fake-Wpr {
-        Write-Host ("[fake] wpr {0}" -f ($args -join ' '))
-        $code = switch ($args[0]) { '-stop' { $T.StopCode } '-start' { $T.StartCode } default { 0 } }
-        [pscustomobject]@{ Code = $code; Text = '' }
-    }
-    Set-Alias Invoke-Wpr Fake-Wpr
-
-    $mode = if ($Scenario -eq 'trace-start') { @{ Start = $true } } else { @{ Save = $true } }
-    & $TraceScript @mode -UserProfile $profileDir
-    $code = $LASTEXITCODE
-
-    $result = Join-Path $traces 'last-result.txt'
+    $result = Join-Path $output 'last-result.txt'
     if (Test-Path -LiteralPath $result) { Write-Host ("result: {0}" -f [IO.File]::ReadAllText($result)) } else { Write-Host 'result: none' }
-    if (-not (Test-Path -LiteralPath $request)) { Write-Host 'request: gone' }
-    if (Get-ChildItem -LiteralPath $elsewhere -Force) { Write-Host 'WROTE THROUGH THE JUNCTION' ; $code = 98 }
+    $left = @(Get-ChildItem -LiteralPath $userTraces -Force | ForEach-Object { $_.Name })
+    Write-Host ("user folder: {0}" -f $(if ($left) { $left -join ', ' } else { 'nothing' }))
+    if (Get-ChildItem -LiteralPath $elsewhere -Force | Where-Object { $_.Name -ne 'other.txt' }) { Write-Host 'WROTE THROUGH THE JUNCTION'; $code = 98 }
 
-    if ($Scenario -eq 'trace-linked') { cmd /c rmdir "$traces" | Out-Null }
+    if ($Scenario -eq 'trace-output-linked') { cmd /c rmdir "$output" | Out-Null }
     Remove-Item -LiteralPath $root -Recurse -Force
     exit $code
 }
@@ -172,19 +228,56 @@ function New-FakeTask([string]$Arguments) {
     }
 }
 
+# What a folder made under ProgramData gets by itself: inherited rules, Users allowed to write.
+function New-InheritedAcl {
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier($Sid)))
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier('S-1-5-32-545')), 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+    $acl
+}
+
 $global:T = @{
-    Admin = $Scenario -ne 'not-admin'
-    Tasks = @{}
+    Admin  = $Scenario -ne 'not-admin'
+    Tasks  = @{}
+    Folder = $null   # the traces folder "on disk": Attributes, Acl, Files
 }
 if ($Scenario -in 'undo', 'undo-whatif', 'replaces-one') {
     $T.Tasks['TvLauncherTraceStart'] = New-FakeTask $StartArgs
     # replaces-one: an older Save task that ran another script.
     $T.Tasks['TvLauncherTraceSave'] = New-FakeTask $(if ($Scenario -eq 'replaces-one') { '-File "C:\old\trace.ps1" -Save' } else { $SaveArgs })
 }
+switch ($Scenario) {
+    'folder-other-acl' { $T.Folder = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @() } }
+    'folder-not-empty' { $T.Folder = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @([pscustomobject]@{ Name = 'last-result.txt' }) } }
+    'folder-is-link'   { $T.Folder = @{ Attributes = 'Directory, ReparsePoint'; Acl = (New-InheritedAcl); Files = @() } }
+}
 
 function Fake-Admin { $T.Admin }
+function Fake-Sid { $Sid }
 function Fake-Profile { 'C:\Users\Mini pc' }
 function Fake-TestPath { $true }
+function Fake-GetItem {
+    [CmdletBinding()] param($LiteralPath, [switch]$Force)
+    if ($T.Folder) { [pscustomobject]@{ Attributes = [IO.FileAttributes]$T.Folder.Attributes; PSIsContainer = $true } }
+}
+function Fake-GetChildItem {
+    [CmdletBinding()] param($LiteralPath, [switch]$Force)
+    $T.Folder.Files
+}
+function Fake-NewItem {
+    [CmdletBinding()] param($ItemType, $Path, [switch]$Force)
+    Write-Host ("[fake] New-Item {0}" -f $Path)
+    $T.Folder = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @() }
+}
+function Fake-GetAcl {
+    [CmdletBinding()] param($LiteralPath)
+    $T.Folder.Acl
+}
+function Fake-SetAcl {
+    [CmdletBinding()] param($LiteralPath, $AclObject)
+    Write-Host ("[fake] Set-Acl {0}: {1}" -f $LiteralPath, $AclObject.GetSecurityDescriptorSddlForm('Owner, Access'))
+    $T.Folder.Acl = $AclObject
+}
 function Fake-GetTask {
     [CmdletBinding()] param($TaskName, $TaskPath)
     $T.Tasks[$TaskName]
@@ -212,8 +305,14 @@ function Fake-NewSettings {
 }
 
 Set-Alias Test-Administrator          Fake-Admin
+Set-Alias Get-FamilySid               Fake-Sid
 Set-Alias Get-FamilyProfile           Fake-Profile
 Set-Alias Test-Path                   Fake-TestPath
+Set-Alias Get-Item                    Fake-GetItem
+Set-Alias Get-ChildItem               Fake-GetChildItem
+Set-Alias New-Item                    Fake-NewItem
+Set-Alias Get-Acl                     Fake-GetAcl
+Set-Alias Set-Acl                     Fake-SetAcl
 Set-Alias Get-ScheduledTask           Fake-GetTask
 Set-Alias Register-ScheduledTask      Fake-Register
 Set-Alias Unregister-ScheduledTask    Fake-Unregister
@@ -229,7 +328,7 @@ $params = switch ($Scenario) {
     default        { @{} }
 }
 
-# second-run: a first run makes the tasks (its output hidden), and only the second run is checked.
+# second-run: a first run makes the folder and the tasks (its output hidden), and only the second run is checked.
 if ($Scenario -eq 'second-run') {
     & $Setup *> $null
     if ($LASTEXITCODE -ne 0) { Write-Host "the first run failed with exit $LASTEXITCODE"; exit 97 }

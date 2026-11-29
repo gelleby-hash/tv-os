@@ -6,19 +6,28 @@ namespace TvLauncher.Tests;
 public sealed class TraceRecorderTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "trace-recorder-" + Guid.NewGuid().ToString("N"));
+    // The launcher's own verbose traces folder (the request) and the administrators' folder (the answers and traces).
+    private readonly string _requests;
+    private readonly string _output;
     private readonly List<string> _log = [];
     private readonly FakeTasks _tasks;
     // Polls (250 ms) fire at once and move the clock on, so a 60 s wait takes no real time.
     private readonly ManualTime _time = new() { AutoAdvanceUpTo = TimeSpan.FromSeconds(1) };
 
-    public TraceRecorderTests() => _tasks = new FakeTasks(_dir);
+    public TraceRecorderTests()
+    {
+        _requests = Path.Combine(_dir, "verbose", "traces");
+        _output = Path.Combine(_dir, "ProgramData", "traces");
+        Directory.CreateDirectory(_output);
+        _tasks = new FakeTasks(_requests, _output);
+    }
 
     public void Dispose()
     {
         try { Directory.Delete(_dir, true); } catch (IOException) { }
     }
 
-    private TraceRecorder Recorder(bool traceOn = true) => new(_tasks, _dir, traceOn, line => { lock (_log) _log.Add(line); }, _time);
+    private TraceRecorder Recorder(bool traceOn = true) => new(_tasks, _requests, _output, traceOn, line => { lock (_log) _log.Add(line); }, _time);
 
     private string[] Log()
     {
@@ -48,14 +57,13 @@ public sealed class TraceRecorderTests : IDisposable
 
         Assert.Equal([TraceRecorder.StartTask], _tasks.Runs);
         Assert.Equal(["recording in memory"], Log());
-        Assert.False(File.Exists(Path.Combine(_dir, TraceRecorder.RequestFile)));
+        Assert.False(File.Exists(Path.Combine(_requests, TraceRecorder.RequestFile)));
     }
 
     [Fact]
     public async Task A_result_left_from_before_is_not_taken_for_this_one()
     {
-        Directory.CreateDirectory(_dir);
-        File.WriteAllText(Path.Combine(_dir, TraceRecorder.ResultFile), "saved trace-old-black.etl");
+        File.WriteAllText(Path.Combine(_output, TraceRecorder.ResultFile), "saved trace-old-black.etl");
         _tasks.Answer = _ => null;
         var recorder = Recorder();
 
@@ -172,23 +180,50 @@ public sealed class TraceRecorderTests : IDisposable
     }
 
     [Fact]
-    public async Task A_folder_that_cannot_be_made_fails_without_throwing()
+    public async Task A_request_folder_that_cannot_be_made_fails_without_throwing()
     {
-        // A file where the folder should be.
-        File.WriteAllText(_dir, "");
-        try
-        {
-            var recorder = Recorder();
+        // A file where the launcher's traces folder should be.
+        Directory.CreateDirectory(Path.GetDirectoryName(_requests)!);
+        File.WriteAllText(_requests, "");
 
-            var result = await recorder.SaveAsync(TraceReason.Mark);
+        var result = await Recorder().SaveAsync(TraceReason.Mark);
 
-            Assert.StartsWith("failed: IOException", result);
-            Assert.Empty(_tasks.Runs);
-        }
-        finally
-        {
-            File.Delete(_dir);
-        }
+        Assert.StartsWith("failed: IOException", result);
+        Assert.Empty(_tasks.Runs);
+    }
+
+    [Fact]
+    public async Task The_request_goes_to_the_launchers_folder_and_the_answer_comes_from_the_administrators_folder()
+    {
+        var recorder = Recorder();
+
+        await recorder.SaveAsync(TraceReason.Black);
+
+        Assert.Equal(["black"], _tasks.Requests);
+        Assert.Equal([TraceRecorder.RequestFile], Directory.GetFiles(_requests).Select(Path.GetFileName));
+        Assert.Equal([TraceRecorder.ResultFile], Directory.GetFiles(_output).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task No_administrators_folder_fails_without_asking_the_task()
+    {
+        Directory.Delete(_output);
+        var recorder = Recorder();
+
+        await recorder.StartAsync();
+        var result = await recorder.SaveAsync(TraceReason.Black);
+
+        Assert.Equal($"failed: no folder {_output} (set up with setup\\minipc-verbose-trace.ps1)", result);
+        Assert.Empty(_tasks.Runs);
+        Assert.StartsWith("failed to start: no folder ", Log()[0]);
+    }
+
+    [Fact]
+    public void The_administrators_folder_is_under_ProgramData()
+    {
+        Assert.Equal(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "TvLauncher", "traces"),
+            TraceRecorder.OutputFolder);
     }
 
     [Fact]
@@ -204,7 +239,7 @@ public sealed class TraceRecorderTests : IDisposable
     }
 
     /// <summary>Stands in for the scheduled tasks: reads the request and writes the answer as the trace script does.</summary>
-    private sealed class FakeTasks(string folder) : ITraceTasks
+    private sealed class FakeTasks(string requests, string output) : ITraceTasks
     {
         public static string? Saved(string? reason) => reason is null ? "recording" : $"saved trace-20261129-200000-{reason}.etl";
 
@@ -225,18 +260,18 @@ public sealed class TraceRecorderTests : IDisposable
             if (Refuse is { } why)
                 throw new TraceTaskException(why, missing: false);
             string? reason = null;
-            var request = Path.Combine(folder, TraceRecorder.RequestFile);
+            var request = Path.Combine(requests, TraceRecorder.RequestFile);
+            // Read only, as the trace script does.
             if (name == TraceRecorder.SaveTask && File.Exists(request))
             {
                 reason = File.ReadAllText(request);
-                File.Delete(request);
                 Requests.Add(reason);
             }
             Started.TrySetResult();
             if (Hold is { } hold)
                 await hold;
             if (Answer(reason) is { } answer)
-                File.WriteAllText(Path.Combine(folder, TraceRecorder.ResultFile), answer);
+                File.WriteAllText(Path.Combine(output, TraceRecorder.ResultFile), answer);
         }
     }
 }

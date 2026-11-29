@@ -527,7 +527,8 @@ public partial class MainWindow : Window
         timer.Start();
     }
 
-    // Deletes verbose output past KeepDays and over the size cap, at the start and every hour, off the UI thread.
+    // Deletes verbose output past KeepDays and over the size cap, and the same for the saved Windows traces (their own
+    // cap, in the administrators' folder), at the start and every hour, off the UI thread.
     // Runs with Verbose off too, since the output of an earlier run stays. A failure is logged and the next run tries again.
     private void StartVerboseCleanup()
     {
@@ -538,8 +539,8 @@ public partial class MainWindow : Window
         {
             try
             {
-                var (files, bytes) = VerboseCleanup.Run(folder, VerboseCleanup.ChromiumLiveLogs(localAppData),
-                    settings.KeepDays, settings.MaxMegabytes * 1024L * 1024L, DateTime.UtcNow, _verbose?.FilePath);
+                var (files, bytes) = VerboseCleanup.RunWithTraces(folder, VerboseCleanup.ChromiumLiveLogs(localAppData),
+                    TraceRecorder.OutputFolder, settings.KeepDays, settings.MaxMegabytes * 1024L * 1024L, DateTime.UtcNow, _verbose?.FilePath);
                 if (files > 0)
                     _timing.Mark($"verbose cleanup: deleted {files} files, {bytes / (1024 * 1024)} MB");
             }
@@ -1038,7 +1039,7 @@ public partial class MainWindow : Window
         if (_verbose is not { } verbose)
             return;
         var trace = _trace = new TraceRecorder(new SchtasksTraceTasks(), Path.Combine(DataFolder, "verbose", "traces"),
-            _config.Verbose.Trace, text =>
+            TraceRecorder.OutputFolder, _config.Verbose.Trace, text =>
             {
                 Log("trace: " + text);
                 verbose.Write("trace", text);

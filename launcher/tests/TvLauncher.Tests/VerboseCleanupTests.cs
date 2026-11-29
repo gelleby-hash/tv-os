@@ -98,6 +98,35 @@ public sealed class VerboseCleanupTests : IDisposable
     }
 
     [Fact]
+    public void Traces_folder_is_cleaned_by_age_and_its_own_cap()
+    {
+        var log = Make("verbose/verbose-a.log", 60, Now.AddDays(-1));
+        var oldTrace = Make("traces/trace-old-black.etl", 10, Now.AddDays(-8));
+        var olderTrace = Make("traces/trace-1-mark.etl", 60, Now.AddDays(-3));
+        var newTrace = Make("traces/trace-2-mark.etl", 60, Now.AddDays(-2));
+
+        // Each folder may hold 100 bytes: the verbose folder fits with its 60, the traces folder does not with 120.
+        var result = VerboseCleanup.RunWithTraces(Path.Combine(_dir, "verbose"), [], Path.Combine(_dir, "traces"), 7, 100, Now, null);
+
+        Assert.True(File.Exists(log));
+        Assert.False(File.Exists(oldTrace));
+        Assert.False(File.Exists(olderTrace));
+        Assert.True(File.Exists(newTrace));
+        Assert.Equal((2, 70L), result);
+    }
+
+    [Fact]
+    public void A_missing_traces_folder_leaves_the_verbose_cleanup_as_it_is()
+    {
+        var old = Make("verbose/old.log", 10, Now.AddDays(-8));
+
+        var result = VerboseCleanup.RunWithTraces(Path.Combine(_dir, "verbose"), [], Path.Combine(_dir, "no-traces"), 7, 1_000_000, Now, null);
+
+        Assert.False(File.Exists(old));
+        Assert.Equal((1, 10L), result);
+    }
+
+    [Fact]
     public void Chromium_live_logs_name_each_profile()
     {
         Directory.CreateDirectory(Path.Combine(_dir, "TvLauncher", "WebView2-youtube"));

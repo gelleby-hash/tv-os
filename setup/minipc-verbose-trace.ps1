@@ -1,5 +1,6 @@
 # The two scheduled tasks that keep the TV launcher's Windows trace (the verbose
-# log's Trace part), on the mini PC (NUCBOX_M6ULTRA).
+# log's Trace part), and the folder they save it in, on the mini PC
+# (NUCBOX_M6ULTRA).
 #
 # Run ON THE MINI PC in an elevated Windows PowerShell (or over ssh tvbox, which
 # is an admin session), after the launcher is deployed. Look at the dry run first:
@@ -13,18 +14,27 @@
 # which a user may do for a task of their own):
 #   TvLauncherTraceStart  verbose-trace.ps1 -Start: a recording kept in memory,
 #                         started by the launcher at its start while Trace is on
-#   TvLauncherTraceSave   verbose-trace.ps1 -Save: saves it to the launcher's
-#                         verbose\traces folder and starts it again
+#   TvLauncherTraceSave   verbose-trace.ps1 -Save: saves it to
+#                         C:\ProgramData\TvLauncher\traces and starts it again
 # Both run C:\Program Files\TvLauncher\trace\verbose-trace.ps1 (deployed with the
 # launcher, writable by administrators only), with no trigger of their own, as
 # 'Mini pc' whether signed in or not and without a stored password (S4U), so no
-# window ever opens on the TV. The traces folder is fixed here from the profile
-# of 'Mini pc'; the script never takes a folder from the launcher.
+# window ever opens on the TV. The profile of 'Mini pc' is fixed in the tasks
+# here; the trace script only reads the launcher's request from it.
 #
-# -WhatIf  prints what would be created, replaced or removed, and changes nothing.
-# -Undo    removes the two tasks (nothing else is touched).
-# Re-running is safe: a task that is already as described is left alone, and one
-# that differs is replaced. Each task is read back from Windows after it is made.
+# The tasks write only to C:\ProgramData\TvLauncher\traces, which this script
+# makes and gives to administrators: owner Administrators, not inheriting, SYSTEM
+# and Administrators full control, and 'Mini pc' only listing the folder and
+# reading and deleting its files (the launcher reads the answer and deletes old
+# traces). It can create nothing there, so nothing it does can steer an elevated
+# write elsewhere.
+#
+# -WhatIf  prints what would be created, changed, replaced or removed, and
+#          changes nothing.
+# -Undo    removes the two tasks; the traces folder and the traces in it stay.
+# Re-running is safe: a task or folder that is already as described is left
+# alone, and one that differs is set again. Each is read back from Windows after
+# it is made.
 #
 # Tested against a simulated Task Scheduler with test-minipc-verbose-trace.ps1.
 
@@ -37,18 +47,24 @@ $ErrorActionPreference = 'Stop'
 $ExpectedComputer = 'NUCBOX_M6ULTRA'
 $FamilyUser = 'Mini pc'
 $TraceScript = 'C:\Program Files\TvLauncher\trace\verbose-trace.ps1'
-$PowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$Wpr = Join-Path $env:SystemRoot 'System32\wpr.exe'
+$Traces = 'C:\ProgramData\TvLauncher\traces'
+$PowerShell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+$Wpr = Join-Path ([Environment]::SystemDirectory) 'wpr.exe'
 $Tasks = [ordered]@{ 'TvLauncherTraceStart' = '-Start'; 'TvLauncherTraceSave' = '-Save' }
+$SystemSid = 'S-1-5-18'
+$AdminsSid = 'S-1-5-32-544'
 
 function Test-Administrator {
     ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Get-FamilySid {
+    (New-Object Security.Principal.NTAccount($FamilyUser)).Translate([Security.Principal.SecurityIdentifier]).Value
+}
+
 # The profile folder of the family account, whoever runs this script.
-function Get-FamilyProfile {
-    $sid = (New-Object Security.Principal.NTAccount($FamilyUser)).Translate([Security.Principal.SecurityIdentifier]).Value
-    $found = Get-CimInstance Win32_UserProfile -Filter "SID='$sid'"
+function Get-FamilyProfile([string]$Sid) {
+    $found = Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'"
     if (-not $found) { throw "'$FamilyUser' has no profile on this PC yet; sign in as '$FamilyUser' once, then run this again." }
     $found.LocalPath
 }
@@ -76,6 +92,7 @@ if ($Undo) {
             if (Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue) { throw "The task '$name' is still there after removing it." }
         }
     }
+    Write-Host ("The folder {0} and the traces in it are left in place; delete it by hand if they are not wanted." -f $Traces)
     if ($WhatIf) { Write-Host 'Nothing was changed. This was a dry run (-WhatIf).'; exit 0 }
     Write-Host 'DONE'
     exit 0
@@ -83,13 +100,75 @@ if ($Undo) {
 
 # ---- apply ----
 
-$profilePath = Get-FamilyProfile
+$familySid = Get-FamilySid
+$profilePath = Get-FamilyProfile $familySid
 if (-not (Test-Path -LiteralPath $TraceScript)) {
     Write-Host ("Warning: {0} is not there (yet); deploy the launcher. The tasks are still created for that path." -f $TraceScript)
 }
 if (-not (Test-Path -LiteralPath $Wpr)) {
     Write-Host ("Warning: {0} is not there; the tasks will answer that wpr failed." -f $Wpr)
 }
+
+# ---- the traces folder ----
+
+function New-Sid([string]$Value) { New-Object Security.Principal.SecurityIdentifier($Value) }
+
+function New-TracesAcl {
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetOwner((New-Sid $AdminsSid))
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($s in $SystemSid, $AdminsSid) {
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Sid $s), 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+    }
+    # The folder itself: list and read only, so no files or folders can be made in it.
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Sid $familySid), 'ReadAndExecute', 'None', 'None', 'Allow')))
+    # Its files: read and delete only.
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Sid $familySid), 'Read, Delete', 'ObjectInherit', 'InheritOnly', 'Allow')))
+    $acl
+}
+
+# Owner, protection and every rule by SID, as one text to compare.
+function Get-AclSummary($Acl) {
+    $rules = @($Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object {
+        '{0} {1} {2} ({3}; {4}){5}' -f $_.IdentityReference.Value, $_.AccessControlType, $_.FileSystemRights, $_.InheritanceFlags,
+            $_.PropagationFlags, $(if ($_.IsInherited) { ' inherited' } else { '' })
+    } | Sort-Object)
+    'owner {0}, protected {1}: {2}' -f $Acl.GetOwner([Security.Principal.SecurityIdentifier]).Value, $Acl.AreAccessRulesProtected, ($rules -join ', ')
+}
+
+$changes = 0
+$wanted = New-TracesAcl
+$wantedText = Get-AclSummary $wanted
+$folder = Get-Item -LiteralPath $Traces -Force -ErrorAction SilentlyContinue
+if ($folder -and ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    Write-Host ("{0} is a link (a junction or a symbolic link). Remove it and run this again. Nothing was changed." -f $Traces)
+    exit 1
+}
+$folderRight = $folder -and (Get-AclSummary (Get-Acl -LiteralPath $Traces)) -eq $wantedText
+# A folder made by someone else may hold links to other files, which new permissions would reach through.
+if ($folder -and -not $folderRight -and @(Get-ChildItem -LiteralPath $Traces -Force).Count -gt 0) {
+    Write-Host ("{0} exists with other permissions and is not empty. Look at what is in it, remove the folder and run this again. Nothing was changed." -f $Traces)
+    exit 1
+}
+if ($folderRight) {
+    Write-Host ("The folder {0} is already set up; unchanged." -f $Traces)
+} else {
+    $changes++
+    $verb = if ($WhatIf) { 'Would' } else { 'Going to' }
+    Write-Host ("{0} {1} the folder {2}:" -f $verb, $(if ($folder) { 'set the permissions of' } else { 'create' }), $Traces)
+    Write-Host '  owner Administrators, not inheriting; SYSTEM and Administrators full control;'
+    Write-Host ("  '{0}' lists the folder and reads and deletes its files, nothing more" -f $FamilyUser)
+    if (-not $WhatIf) {
+        if (-not $folder) { New-Item -ItemType Directory -Path $Traces -Force | Out-Null }
+        Set-Acl -LiteralPath $Traces -AclObject $wanted
+        # Read it back from Windows: trust the stored permissions, not the success of the call.
+        $stored = Get-AclSummary (Get-Acl -LiteralPath $Traces)
+        if ($stored -ne $wantedText) { throw ("The folder {0} was set up but Windows stores other permissions: {1}" -f $Traces, $stored) }
+        Write-Host ("  stored: {0}" -f $stored)
+    }
+}
+
+# ---- the tasks ----
 
 function Get-Arguments([string]$Switch) {
     '-NoProfile -ExecutionPolicy Bypass -File "{0}" {1} -UserProfile "{2}"' -f $TraceScript, $Switch, $profilePath
@@ -108,7 +187,6 @@ function Get-Differences($Task, [string]$Arguments) {
     if (@($Task.Triggers | Where-Object { $_ }).Count -ne 0) { "{0} trigger(s)" -f @($Task.Triggers).Count }
 }
 
-$changes = 0
 foreach ($name in $Tasks.Keys) {
     $arguments = Get-Arguments $Tasks[$name]
     $existing = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
@@ -145,9 +223,9 @@ foreach ($name in $Tasks.Keys) {
 }
 
 if ($WhatIf) {
-    Write-Host ("Nothing was changed. This was a dry run (-WhatIf): {0} task(s) would change." -f $changes)
+    Write-Host ("Nothing was changed. This was a dry run (-WhatIf): {0} item(s) would change." -f $changes)
     exit 0
 }
-Write-Host ("{0} task(s) changed." -f $changes)
+Write-Host ("{0} item(s) changed." -f $changes)
 Write-Host 'DONE'
 exit 0
