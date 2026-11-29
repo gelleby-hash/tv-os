@@ -19,12 +19,15 @@
 #
 # Everything this script writes goes to -Output, C:\ProgramData\TvLauncher\traces,
 # a folder the setup script gives to administrators (the launcher's user may only
-# read and delete its files). The launcher's own folder,
-# <UserProfile>\AppData\Local\TvLauncher\verbose\traces, is only read: request.txt,
-# at most 16 bytes, never a link, compared with the three reasons and nothing else.
-# -UserProfile is fixed in the tasks by the setup script. Nothing here reads the
-# user's environment, and modules load from Windows' own folder only, so nothing
-# the user can change runs in this elevated script.
+# read and delete its files), wpr's temporary files included (its tmp folder). The
+# launcher's own folder, <UserProfile>\AppData\Local\TvLauncher\verbose\traces, is
+# only read: request.txt, at most 16 bytes, never a link, compared with the three
+# reasons and nothing else. -UserProfile is fixed in the tasks by the setup script.
+#
+# What that protects against: files the launcher writes cannot steer this script.
+# It does run with the user's environment block (a task inherits it), so it reads
+# no environment variable and sets the module path, TEMP and TMP itself. And since
+# 'Mini pc' is an administrator, UAC is not a security boundary here anyway.
 
 param(
     [switch]$Start,
@@ -41,10 +44,17 @@ $Reasons = @('black', 'quiet-key', 'mark')
 $Wpr = [IO.Path]::Combine([Environment]::SystemDirectory, 'wpr.exe')
 $Request = [IO.Path]::Combine($UserProfile, 'AppData\Local\TvLauncher\verbose\traces\request.txt')
 
-function Invoke-Wpr {
-    # wpr writes its errors to stderr, which with Stop would end the script.
+$Temp = [IO.Path]::Combine($Output, 'tmp')
+
+function Invoke-Wpr { Invoke-Captured $Wpr $args }
+
+# Runs a program and keeps its exit code and what it printed, stdout and stderr, as plain lines.
+function Invoke-Captured([string]$Exe, [object[]]$Arguments) {
+    # A program writing to stderr would end the script with Stop.
     $ErrorActionPreference = 'Continue'
-    $text = & $Wpr @args 2>&1 | Out-String
+    # PowerShell 5.1 turns each stderr line into an error record, which Out-String would print with "wpr.exe :" and
+    # an "At line" block before the text; as a string it is the line alone.
+    $text = & $Exe @Arguments 2>&1 | ForEach-Object { "$_" } | Out-String
     [pscustomobject]@{ Code = $LASTEXITCODE; Text = $text.Trim() }
 }
 
@@ -66,7 +76,7 @@ function Write-Result([string]$Line) {
 function Start-Recording {
     # Nothing to cancel is the usual case and not an error.
     Invoke-Wpr -cancel | Out-Null
-    $r = Invoke-Wpr -start GPU -start DesktopComposition -start Video
+    $r = Invoke-Wpr -start GPU -start DesktopComposition -start Video -recordtempto $Temp
     if ($r.Code -ne 0) { return (Get-WprFailure $r) }
     $null
 }
@@ -104,6 +114,14 @@ if (-not $folder -or -not $folder.PSIsContainer -or ($folder.Attributes -band [I
     Write-Host ("Not answering: {0} is missing or is a link." -f $Output)
     exit 1
 }
+# wpr's temporary files go to the administrators' folder too, never to the user's TEMP.
+if (-not [IO.Directory]::Exists($Temp)) { [IO.Directory]::CreateDirectory($Temp) | Out-Null }
+if ([IO.File]::GetAttributes($Temp) -band [IO.FileAttributes]::ReparsePoint) {
+    Write-Result ("failed: {0} is a link" -f $Temp)
+    exit 1
+}
+$env:TEMP = $Temp
+$env:TMP = $Temp
 
 try {
     if ($Start) {

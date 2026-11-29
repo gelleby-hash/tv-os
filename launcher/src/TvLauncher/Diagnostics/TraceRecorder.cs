@@ -27,7 +27,9 @@ public sealed class TraceTaskException(string message, bool missing) : Exception
 /// its own verbose traces folder before a save (the tasks only read it), and each task answers in
 /// <see cref="ResultFile"/> in <see cref="OutputFolder"/>, beside the saved traces, which the launcher waits for up to
 /// <see cref="ResultWait"/>. Only administrators can write in that folder (the setup script sets it so; the launcher
-/// may read and delete its files), so nothing the launcher's user does can steer the tasks' writes elsewhere. One at a time (a trigger meanwhile is busy), within the day's limits
+/// may read and delete its files), so the elevated script cannot be steered by files the launcher writes. It does run
+/// with the user's environment block, which it does not trust, and as "Mini pc" is an administrator, UAC is not a
+/// security boundary on the box anyway. One at a time (a trigger meanwhile is busy), within the day's limits
 /// (<see cref="TraceTriggers"/>). Each trigger gets one line through the log action, and so does a failed start; with no
 /// task at all the first failure says so and Windows is not asked again this run. Never throws, and never works on the
 /// calling thread.

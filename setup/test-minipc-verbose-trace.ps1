@@ -21,9 +21,13 @@ $StartArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$Run`" -Start -UserProf
 $SaveArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$Run`" -Save -UserProfile `"C:\Users\Mini pc`""
 # A made-up SID standing in for 'Mini pc'.
 $Sid = 'S-1-5-21-1000-2000-3000-1001'
-# The folder as the setup script must set it: owner Administrators, protected, SYSTEM and Administrators full
-# control, the user listing the folder (ReadAndExecute, this folder only) and reading and deleting files (inherit only).
-$AclParts = @('O:BA', 'D:P', '(A;OICI;FA;;;SY)', '(A;OICI;FA;;;BA)', "(A;;0x1200a9;;;$Sid)", "(A;OIIO;0x130089;;;$Sid)")
+$Parent = 'C:\ProgramData\TvLauncher'
+$Tmp = 'C:\ProgramData\TvLauncher\traces\tmp'
+# The traces folder as the setup script must set it: owner Administrators, protected, SYSTEM and Administrators full
+# control, the user listing it and its folders (ReadAndExecute, container inherit) and reading and deleting files
+# (inherit only). The folder above it, when the script makes it, the same without the delete right.
+$AclParts = @('O:BA', 'D:P', '(A;OICI;FA;;;SY)', '(A;OICI;FA;;;BA)', "(A;CI;0x1200a9;;;$Sid)", "(A;OIIO;0x130089;;;$Sid)")
+$ParentAclParts = @('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', "(A;CI;0x1200a9;;;$Sid)(A;OIIO;FR;;;$Sid)")
 
 $Scenarios = [ordered]@{
     # name              = expected exit code, text that must appear, text that must not appear,
@@ -37,29 +41,48 @@ $Scenarios = [ordered]@{
     'whatif'            = @{ Exit = 0
                              Must = @("Would create the folder $Traces", "Would create the task 'TvLauncherTraceStart'", "Would create the task 'TvLauncherTraceSave'",
                                       "runs $PowerShellExe $StartArgs", "runs $PowerShellExe $SaveArgs",
-                                      'highest privileges', 'Nothing was changed', '3 item(s) would change')
+                                      "Would create the folder $Tmp", 'highest privileges', 'Nothing was changed', '4 item(s) would change')
                              MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl', '[fake] New-Item', 'DONE') }
     'creates'           = @{ Exit = 0
-                             Must = @("[fake] New-Item $Traces", "[fake] Set-Acl $Traces") + $AclParts + @(
+                             Must = @("The folder $Parent can be changed by administrators only", "[fake] New-Item $Traces", "[fake] Set-Acl $Traces") + $AclParts + @(
+                                      "[fake] New-Item $Tmp",
                                       "[fake] Register-ScheduledTask TvLauncherTraceStart: $PowerShellExe $StartArgs; Mini pc, S4U, Highest; 0 triggers",
                                       "[fake] Register-ScheduledTask TvLauncherTraceSave: $PowerShellExe $SaveArgs; Mini pc, S4U, Highest; 0 triggers",
-                                      'stored:', '3 item(s) changed', 'DONE')
+                                      'stored:', '4 item(s) changed', 'DONE')
                              MustNot = @('[fake] Unregister', 'Warning')
-                             Count = @{ '[fake] Register-ScheduledTask' = 2; '[fake] Set-Acl' = 1 }
-                             Order = '(?s)Set-Acl.*TvLauncherTraceStart.*TvLauncherTraceSave' }
+                             Count = @{ '[fake] Register-ScheduledTask' = 2; '[fake] Set-Acl' = 1; '[fake] New-Item' = 2 }
+                             Order = '(?s)Set-Acl.*New-Item .*\\tmp.*TvLauncherTraceStart.*TvLauncherTraceSave' }
+    # A PC where C:\ProgramData\TvLauncher is not there yet: made like the traces folder, without the delete right.
+    'creates-parent'    = @{ Exit = 0
+                             Must = @("Going to create the folder $Parent", "[fake] New-Item $Parent", "[fake] Set-Acl $Parent") + $ParentAclParts + @('5 item(s) changed', 'DONE')
+                             Count = @{ '[fake] Set-Acl' = 2 }
+                             Order = '(?s)Set-Acl C:\\ProgramData\\TvLauncher:.*Set-Acl C:\\ProgramData\\TvLauncher\\traces:' }
+    # Windows' own ProgramData rules: Users may create files and folders in it (a CREATOR OWNER rule as well).
+    'parent-users-write' = @{ Exit = 1
+                             Must = @("$Parent can be changed by others than administrators", 'BUILTIN\Users (S-1-5-32-545) may', 'CreateFiles', 'AppendData',
+                                      'owner''s call', 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] New-Item', '[fake] Register', 'CREATOR OWNER', 'DONE') }
+    'parent-owned-by-user' = @{ Exit = 1
+                             Must = @("owned by $Sid", 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
+    'parent-user-deletes' = @{ Exit = 1
+                             Must = @("$Sid may", 'DeleteSubdirectoriesAndFiles', 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
+    'parent-is-link'    = @{ Exit = 1
+                             Must = @('it is a link', 'Nothing was changed')
+                             MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
     'second-run'        = @{ Exit = 0
-                             Must = @("The folder $Traces is already set up; unchanged.",
+                             Must = @("The folder $Traces is already set up; unchanged.", "The folder $Tmp is already there; unchanged.",
                                       "The task 'TvLauncherTraceStart' is already set up; unchanged.",
                                       "The task 'TvLauncherTraceSave' is already set up; unchanged.", '0 item(s) changed', 'DONE')
                              MustNot = @('[fake] Register', '[fake] Unregister', '[fake] Set-Acl', '[fake] New-Item') }
     'replaces-one'      = @{ Exit = 0
-                             Must = @("Going to replace the task 'TvLauncherTraceSave' (runs ", "The task 'TvLauncherTraceStart' is already set up; unchanged", '2 item(s) changed', 'DONE')
+                             Must = @("Going to replace the task 'TvLauncherTraceSave' (runs ", "The task 'TvLauncherTraceStart' is already set up; unchanged", '3 item(s) changed', 'DONE')
                              MustNot = @('[fake] Unregister')
                              Count = @{ '[fake] Register-ScheduledTask TvLauncherTraceSave' = 1; '[fake] Register-ScheduledTask' = 1 } }
     'folder-other-acl'  = @{ Exit = 0
-                             Must = @("Going to set the permissions of the folder $Traces", "[fake] Set-Acl $Traces") + $AclParts + @('DONE')
-                             MustNot = @('[fake] New-Item')
-                             Count = @{ '[fake] Set-Acl' = 1 } }
+                             Must = @("Going to set the permissions of the folder $Traces", "[fake] Set-Acl $Traces") + $AclParts + @("[fake] New-Item $Tmp", 'DONE')
+                             Count = @{ '[fake] Set-Acl' = 1; '[fake] New-Item' = 1 } }
     'folder-not-empty'  = @{ Exit = 1
                              Must = @('exists with other permissions and is not empty', 'Nothing was changed')
                              MustNot = @('[fake] Set-Acl', '[fake] Register', 'DONE') }
@@ -78,9 +101,16 @@ $Scenarios = [ordered]@{
                              MustNot = @('[fake] Unregister', '[fake] Register', 'DONE') }
     # The trace script itself, as the tasks run it. "user folder" lists the launcher's own traces folder after the run.
     'trace-start'       = @{ Exit = 0
-                             Must = @('[fake] wpr -cancel', '[fake] wpr -start GPU -start DesktopComposition -start Video', 'result: recording', 'user folder: nothing')
+                             Must = @('[fake] wpr -cancel', '[fake] wpr -start GPU -start DesktopComposition -start Video -recordtempto ', 'result: recording', 'user folder: nothing')
                              MustNot = @('[fake] wpr -stop', '-recordingmode')
-                             Order = '(?s)wpr -cancel.*wpr -start' }
+                             Order = '(?s)wpr -cancel.*wpr -start GPU -start DesktopComposition -start Video -recordtempto \S*\\ProgramData-traces\\tmp \(TEMP \S*\\ProgramData-traces\\tmp, TMP \S*\\ProgramData-traces\\tmp\)' }
+    # A real program writing to stderr, through the script's own capture: the line alone, no "cmd.exe :" or "At line".
+    'trace-real-stderr' = @{ Exit = 1
+                             Must = @('result: failed: wpr exit 5: Invalid command syntax.')
+                             MustNot = @('cmd.exe :', 'At line', 'NativeCommandError') }
+    'trace-tmp-linked'  = @{ Exit = 1
+                             Must = @('result: failed: ', '\tmp is a link')
+                             MustNot = @('[fake] wpr', 'WROTE THROUGH') }
     'trace-start-fails' = @{ Exit = 1
                              Must = @('result: failed: wpr exit -983562750: Invalid command syntax.')
                              MustNot = @('Error code') }
@@ -160,6 +190,11 @@ if ($Scenario -like 'trace-*') {
     } else {
         New-Item -ItemType Directory -Force -Path $output | Out-Null
     }
+    if ($Scenario -eq 'trace-tmp-linked') {
+        # wpr's temporary folder a junction to another folder: the script must not use it.
+        cmd /c mklink /J "$output\tmp" "$elsewhere" | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Host 'could not make the test junction'; exit 99 }
+    }
     $request = Join-Path $userTraces 'request.txt'
     switch ($Scenario) {
         'trace-save'          { [IO.File]::WriteAllText($request, 'quiet-key') }
@@ -174,7 +209,7 @@ if ($Scenario -like 'trace-*') {
             New-Item -ItemType HardLink -Path $request -Target $other | Out-Null
         }
     }
-    $mode = if ($Scenario -like 'trace-start*') { @{ Start = $true } } else { @{ Save = $true } }
+    $mode = if ($Scenario -like 'trace-start*' -or $Scenario -eq 'trace-real-stderr') { @{ Start = $true } } else { @{ Save = $true } }
 
     if ($Scenario -eq 'trace-planted-module') {
         # A fresh process whose module path starts with a folder holding a module that exports Get-Item.
@@ -193,7 +228,12 @@ if ($Scenario -like 'trace-*') {
             StartText   = "Invalid command syntax.`r`n`r`nError code: 0xc5600602"
         }
         function Fake-Wpr {
-            Write-Host ("[fake] wpr {0}" -f ($args -join ' '))
+            $temps = if ($args[0] -eq '-start') { " (TEMP $env:TEMP, TMP $env:TMP)" } else { '' }
+            Write-Host ("[fake] wpr {0}{1}" -f ($args -join ' '), $temps)
+            if ($Scenario -eq 'trace-real-stderr' -and $args[0] -eq '-start') {
+                # Invoke-Captured is the trace script's own; a function called from the script sees the script's functions.
+                return Invoke-Captured (Join-Path ([Environment]::SystemDirectory) 'cmd.exe') @('/c', 'echo Invalid command syntax. 1>&2 & exit 5')
+            }
             switch ($args[0]) {
                 '-stop'  { [pscustomobject]@{ Code = $T.StopCode; Text = $(if ($T.StopCode) { $T.StopText } else { '' }) } }
                 '-start' { [pscustomobject]@{ Code = $T.StartCode; Text = $(if ($T.StartCode) { $T.StartText } else { '' }) } }
@@ -212,6 +252,7 @@ if ($Scenario -like 'trace-*') {
     if (Get-ChildItem -LiteralPath $elsewhere -Force | Where-Object { $_.Name -ne 'other.txt' }) { Write-Host 'WROTE THROUGH THE JUNCTION'; $code = 98 }
 
     if ($Scenario -eq 'trace-output-linked') { cmd /c rmdir "$output" | Out-Null }
+    if ($Scenario -eq 'trace-tmp-linked') { cmd /c rmdir "$output\tmp" | Out-Null }
     Remove-Item -LiteralPath $root -Recurse -Force
     exit $code
 }
@@ -228,18 +269,43 @@ function New-FakeTask([string]$Arguments) {
     }
 }
 
+function New-SidObject([string]$Value) { New-Object Security.Principal.SecurityIdentifier($Value) }
+function New-Rule([string]$Who, $Rights, $Inherit = 'None', $Propagate = 'None') {
+    New-Object Security.AccessControl.FileSystemAccessRule((New-SidObject $Who), $Rights, $Inherit, $Propagate, 'Allow')
+}
+
 # What a folder made under ProgramData gets by itself: inherited rules, Users allowed to write.
 function New-InheritedAcl {
     $acl = New-Object Security.AccessControl.DirectorySecurity
-    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier($Sid)))
-    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier('S-1-5-32-545')), 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+    $acl.SetOwner((New-SidObject $Sid))
+    $acl.AddAccessRule((New-Rule 'S-1-5-32-545' 'Modify' 'ContainerInherit, ObjectInherit'))
+    $acl
+}
+
+# C:\ProgramData\TvLauncher as it may be found. Safe: only administrators can change it (Users read, a CREATOR OWNER
+# rule for what is created inside, TrustedInstaller full control).
+function New-ParentAcl([string]$Kind = 'safe') {
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetOwner((New-SidObject $(if ($Kind -eq 'owned-by-user') { $Sid } else { 'S-1-5-32-544' })))
+    $acl.AddAccessRule((New-Rule 'S-1-5-18' 'FullControl' 'ContainerInherit, ObjectInherit'))
+    $acl.AddAccessRule((New-Rule 'S-1-5-32-544' 'FullControl' 'ContainerInherit, ObjectInherit'))
+    $acl.AddAccessRule((New-Rule 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' 'FullControl'))
+    $acl.AddAccessRule((New-Rule 'S-1-3-0' 'FullControl' 'ContainerInherit, ObjectInherit' 'InheritOnly'))
+    $acl.AddAccessRule((New-Rule 'S-1-5-32-545' 'ReadAndExecute' 'ContainerInherit, ObjectInherit'))
+    # Windows' own ProgramData rule, BUILTIN\Users:(CI)(WD,AD,WEA,WA) (icacls C:\ProgramData on the dev PC).
+    if ($Kind -eq 'users-write') { $acl.AddAccessRule((New-Rule 'S-1-5-32-545' 'CreateFiles, AppendData, WriteExtendedAttributes, WriteAttributes' 'ContainerInherit')) }
+    if ($Kind -eq 'user-deletes') { $acl.AddAccessRule((New-Rule $Sid 'ReadAndExecute, DeleteSubdirectoriesAndFiles')) }
     $acl
 }
 
 $global:T = @{
-    Admin  = $Scenario -ne 'not-admin'
-    Tasks  = @{}
-    Folder = $null   # the traces folder "on disk": Attributes, Acl, Files
+    Admin   = $Scenario -ne 'not-admin'
+    Tasks   = @{}
+    Folders = @{}   # the folders "on disk", by path: Attributes, Acl, Files
+}
+if ($Scenario -ne 'creates-parent') {
+    $kind = switch ($Scenario) { 'parent-users-write' { 'users-write' } 'parent-owned-by-user' { 'owned-by-user' } 'parent-user-deletes' { 'user-deletes' } default { 'safe' } }
+    $T.Folders[$Parent] = @{ Attributes = $(if ($Scenario -eq 'parent-is-link') { 'Directory, ReparsePoint' } else { 'Directory' }); Acl = (New-ParentAcl $kind); Files = @() }
 }
 if ($Scenario -in 'undo', 'undo-whatif', 'replaces-one') {
     $T.Tasks['TvLauncherTraceStart'] = New-FakeTask $StartArgs
@@ -247,9 +313,9 @@ if ($Scenario -in 'undo', 'undo-whatif', 'replaces-one') {
     $T.Tasks['TvLauncherTraceSave'] = New-FakeTask $(if ($Scenario -eq 'replaces-one') { '-File "C:\old\trace.ps1" -Save' } else { $SaveArgs })
 }
 switch ($Scenario) {
-    'folder-other-acl' { $T.Folder = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @() } }
-    'folder-not-empty' { $T.Folder = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @([pscustomobject]@{ Name = 'last-result.txt' }) } }
-    'folder-is-link'   { $T.Folder = @{ Attributes = 'Directory, ReparsePoint'; Acl = (New-InheritedAcl); Files = @() } }
+    'folder-other-acl' { $T.Folders[$Traces] = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @() } }
+    'folder-not-empty' { $T.Folders[$Traces] = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @([pscustomobject]@{ Name = 'last-result.txt' }) } }
+    'folder-is-link'   { $T.Folders[$Traces] = @{ Attributes = 'Directory, ReparsePoint'; Acl = (New-InheritedAcl); Files = @() } }
 }
 
 function Fake-Admin { $T.Admin }
@@ -258,25 +324,25 @@ function Fake-Profile { 'C:\Users\Mini pc' }
 function Fake-TestPath { $true }
 function Fake-GetItem {
     [CmdletBinding()] param($LiteralPath, [switch]$Force)
-    if ($T.Folder) { [pscustomobject]@{ Attributes = [IO.FileAttributes]$T.Folder.Attributes; PSIsContainer = $true } }
+    if ($T.Folders[$LiteralPath] -is [hashtable]) { [pscustomobject]@{ Attributes = [IO.FileAttributes]$T.Folders[$LiteralPath].Attributes; PSIsContainer = $true } }
 }
 function Fake-GetChildItem {
     [CmdletBinding()] param($LiteralPath, [switch]$Force)
-    $T.Folder.Files
+    $T.Folders[$LiteralPath].Files
 }
 function Fake-NewItem {
     [CmdletBinding()] param($ItemType, $Path, [switch]$Force)
     Write-Host ("[fake] New-Item {0}" -f $Path)
-    $T.Folder = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @() }
+    $T.Folders[$Path] = @{ Attributes = 'Directory'; Acl = (New-InheritedAcl); Files = @() }
 }
 function Fake-GetAcl {
     [CmdletBinding()] param($LiteralPath)
-    $T.Folder.Acl
+    $T.Folders[$LiteralPath].Acl
 }
 function Fake-SetAcl {
     [CmdletBinding()] param($LiteralPath, $AclObject)
     Write-Host ("[fake] Set-Acl {0}: {1}" -f $LiteralPath, $AclObject.GetSecurityDescriptorSddlForm('Owner, Access'))
-    $T.Folder.Acl = $AclObject
+    $T.Folders[$LiteralPath].Acl = $AclObject
 }
 function Fake-GetTask {
     [CmdletBinding()] param($TaskName, $TaskPath)

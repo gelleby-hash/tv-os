@@ -22,12 +22,21 @@
 # window ever opens on the TV. The profile of 'Mini pc' is fixed in the tasks
 # here; the trace script only reads the launcher's request from it.
 #
-# The tasks write only to C:\ProgramData\TvLauncher\traces, which this script
-# makes and gives to administrators: owner Administrators, not inheriting, SYSTEM
-# and Administrators full control, and 'Mini pc' only listing the folder and
-# reading and deleting its files (the launcher reads the answer and deletes old
-# traces). It can create nothing there, so nothing it does can steer an elevated
-# write elsewhere.
+# The tasks write only to C:\ProgramData\TvLauncher\traces (wpr's temporary files
+# to its tmp folder), which this script makes and gives to administrators: owner
+# Administrators, not inheriting, SYSTEM and Administrators full control, and
+# 'Mini pc' only listing it and its folders and reading and deleting its files
+# (the launcher reads the answer and deletes old traces). 'Mini pc' can create
+# nothing there. The folder above it, C:\ProgramData\TvLauncher, is only checked:
+# if anyone but SYSTEM, Administrators or TrustedInstaller owns it or may delete,
+# write in or change the permissions of it, this script stops and changes nothing
+# (launcher.json lives there; its permissions are the owner's call). When it is
+# missing, it is made like the traces folder, without the delete right.
+#
+# What that protects against: files the launcher writes cannot steer the elevated
+# script. It does run with the user's environment block (a task inherits it), so
+# it reads no environment variable and sets the module path, TEMP and TMP itself.
+# And since 'Mini pc' is an administrator, UAC is not a security boundary here.
 #
 # -WhatIf  prints what would be created, changed, replaced or removed, and
 #          changes nothing.
@@ -113,19 +122,22 @@ if (-not (Test-Path -LiteralPath $Wpr)) {
 
 function New-Sid([string]$Value) { New-Object Security.Principal.SecurityIdentifier($Value) }
 
-function New-TracesAcl {
+# Owner Administrators, not inheriting, SYSTEM and Administrators full control; 'Mini pc' lists the folder and its
+# subfolders (no making files or folders in them) and reads its files, and deletes them too with -FilesDeletable.
+function New-AdminsAcl([switch]$FilesDeletable) {
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetOwner((New-Sid $AdminsSid))
     $acl.SetAccessRuleProtection($true, $false)
     foreach ($s in $SystemSid, $AdminsSid) {
         $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Sid $s), 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
     }
-    # The folder itself: list and read only, so no files or folders can be made in it.
-    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Sid $familySid), 'ReadAndExecute', 'None', 'None', 'Allow')))
-    # Its files: read and delete only.
-    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Sid $familySid), 'Read, Delete', 'ObjectInherit', 'InheritOnly', 'Allow')))
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Sid $familySid), 'ReadAndExecute', 'ContainerInherit', 'None', 'Allow')))
+    $fileRights = if ($FilesDeletable) { 'Read, Delete' } else { 'Read' }
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Sid $familySid), $fileRights, 'ObjectInherit', 'InheritOnly', 'Allow')))
     $acl
 }
+
+function New-TracesAcl { New-AdminsAcl -FilesDeletable }
 
 # Owner, protection and every rule by SID, as one text to compare.
 function Get-AclSummary($Acl) {
@@ -136,7 +148,70 @@ function Get-AclSummary($Acl) {
     'owner {0}, protected {1}: {2}' -f $Acl.GetOwner([Security.Principal.SecurityIdentifier]).Value, $Acl.AreAccessRulesProtected, ($rules -join ', ')
 }
 
+function Get-SidName([string]$Sid) {
+    try { '{0} ({1})' -f (New-Sid $Sid).Translate([Security.Principal.NTAccount]).Value, $Sid } catch { $Sid }
+}
+
+# ---- the folder above it ----
+
+# Whoever may delete, rename or write in C:\ProgramData\TvLauncher could swap the traces folder for a link while a
+# task runs. That folder is only checked (the launcher's config, launcher.json, lives there, so its permissions are the
+# owner's call), or made when it is missing.
+$Parent = Split-Path $Traces -Parent
+$TrustedInstallerSid = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+$CreatorOwnerSid = 'S-1-3-0'
+# Delete, delete subfolders and files, change permissions, take ownership, create files, create folders, and the
+# generic all and generic write rights that hold them.
+$RiskyRights = 0x10000 -bor 0x40 -bor 0x40000 -bor 0x80000 -bor 0x2 -bor 0x4 -bor 0x10000000 -bor 0x40000000
+
+# What lets someone other than SYSTEM, Administrators and TrustedInstaller change the folder; nothing when none can.
+function Get-ParentProblems($Acl) {
+    $owner = $Acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($owner -notin $AdminsSid, $SystemSid) { 'owned by {0}' -f (Get-SidName $owner) }
+    foreach ($rule in $Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        $sid = $rule.IdentityReference.Value
+        if ("$($rule.AccessControlType)" -ne 'Allow' -or $sid -in $SystemSid, $AdminsSid, $TrustedInstallerSid) { continue }
+        # A rule only for what is inside gives nothing on the folder itself. CREATOR OWNER rules give rights only on
+        # what someone creates in it, and anyone who could create there is already refused below.
+        if ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+        if ($sid -eq $CreatorOwnerSid) { continue }
+        $risky = [int]$rule.FileSystemRights -band $RiskyRights
+        if ($risky) { '{0} may {1}' -f (Get-SidName $sid), ([Security.AccessControl.FileSystemRights]$risky) }
+    }
+}
+
 $changes = 0
+$parentItem = Get-Item -LiteralPath $Parent -Force -ErrorAction SilentlyContinue
+if ($parentItem) {
+    $problems = @()
+    if ($parentItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { $problems += 'it is a link (a junction or a symbolic link)' }
+    else { $problems += @(Get-ParentProblems (Get-Acl -LiteralPath $Parent)) }
+    if ($problems) {
+        Write-Host ("{0} can be changed by others than administrators, so the traces folder in it could be swapped for a link while a task writes:" -f $Parent)
+        foreach ($p in $problems) { Write-Host ("  {0}" -f $p) }
+        Write-Host 'The launcher''s config (launcher.json) is in that folder too, so changing its permissions is the owner''s call.'
+        Write-Host 'Nothing was changed.'
+        exit 1
+    }
+    Write-Host ("The folder {0} can be changed by administrators only; good." -f $Parent)
+} else {
+    $changes++
+    $verb = if ($WhatIf) { 'Would' } else { 'Going to' }
+    Write-Host ("{0} create the folder {1}:" -f $verb, $Parent)
+    Write-Host '  owner Administrators, not inheriting; SYSTEM and Administrators full control;'
+    Write-Host ("  '{0}' lists it and its folders and reads its files, nothing more" -f $FamilyUser)
+    if (-not $WhatIf) {
+        $parentAcl = New-AdminsAcl
+        New-Item -ItemType Directory -Path $Parent -Force | Out-Null
+        Set-Acl -LiteralPath $Parent -AclObject $parentAcl
+        $stored = Get-AclSummary (Get-Acl -LiteralPath $Parent)
+        if ($stored -ne (Get-AclSummary $parentAcl)) { throw ("The folder {0} was made but Windows stores other permissions: {1}" -f $Parent, $stored) }
+        Write-Host ("  stored: {0}" -f $stored)
+    }
+}
+
+# ---- the traces folder and its tmp folder ----
+
 $wanted = New-TracesAcl
 $wantedText = Get-AclSummary $wanted
 $folder = Get-Item -LiteralPath $Traces -Force -ErrorAction SilentlyContinue
@@ -157,7 +232,7 @@ if ($folderRight) {
     $verb = if ($WhatIf) { 'Would' } else { 'Going to' }
     Write-Host ("{0} {1} the folder {2}:" -f $verb, $(if ($folder) { 'set the permissions of' } else { 'create' }), $Traces)
     Write-Host '  owner Administrators, not inheriting; SYSTEM and Administrators full control;'
-    Write-Host ("  '{0}' lists the folder and reads and deletes its files, nothing more" -f $FamilyUser)
+    Write-Host ("  '{0}' lists it and its folders and reads and deletes its files, nothing more" -f $FamilyUser)
     if (-not $WhatIf) {
         if (-not $folder) { New-Item -ItemType Directory -Path $Traces -Force | Out-Null }
         Set-Acl -LiteralPath $Traces -AclObject $wanted
@@ -165,6 +240,25 @@ if ($folderRight) {
         $stored = Get-AclSummary (Get-Acl -LiteralPath $Traces)
         if ($stored -ne $wantedText) { throw ("The folder {0} was set up but Windows stores other permissions: {1}" -f $Traces, $stored) }
         Write-Host ("  stored: {0}" -f $stored)
+    }
+}
+
+# wpr's temporary files, so they never go to the user's TEMP. It takes the traces folder's permissions.
+$Tmp = Join-Path $Traces 'tmp'
+$tmpItem = Get-Item -LiteralPath $Tmp -Force -ErrorAction SilentlyContinue
+if ($tmpItem -and ($tmpItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    Write-Host ("{0} is a link (a junction or a symbolic link). Remove it and run this again." -f $Tmp)
+    exit 1
+}
+if ($tmpItem) {
+    Write-Host ("The folder {0} is already there; unchanged." -f $Tmp)
+} else {
+    $changes++
+    if ($WhatIf) {
+        Write-Host ("Would create the folder {0} for wpr's temporary files, with the traces folder's permissions." -f $Tmp)
+    } else {
+        Write-Host ("Creating the folder {0} for wpr's temporary files, with the traces folder's permissions." -f $Tmp)
+        New-Item -ItemType Directory -Path $Tmp -Force | Out-Null
     }
 }
 
