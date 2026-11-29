@@ -13,21 +13,32 @@ internal sealed class ViewVerbose
     public const int ConsoleMax = 300;
 
     private static readonly Regex Address = new(@"https?://\S+", RegexOptions.Compiled);
+    private static readonly Regex Query = new(@"[?#][^\s'""]+", RegexOptions.Compiled);
 
     private readonly Action<string> _sink;
+    private readonly bool _pages;
+    private readonly bool _messages;
+    private readonly Func<string, string> _redact;
     private readonly Func<DateTime> _now;
     private readonly RateLimit _limit = new();
     private readonly object _gate = new();
 
-    private ViewVerbose(Action<string> sink, Func<DateTime> now)
+    private ViewVerbose(Action<string> sink, bool pages, bool messages, Func<DateTime> now, Func<string, string> redact)
     {
+        _redact = redact;
         _sink = sink;
+        _pages = pages;
+        _messages = messages;
         _now = now;
     }
 
-    /// <summary>Null when there is no sink: the view then adds no handlers and no DevTools subscriptions.</summary>
-    public static ViewVerbose? Create(Action<string>? sink, Func<DateTime>? now = null) =>
-        sink is null ? null : new ViewVerbose(sink, now ?? (() => DateTime.UtcNow));
+    /// <summary>Null when there is no sink or neither kind is wanted: the view then adds no handlers and no DevTools subscriptions.</summary>
+    public static ViewVerbose? Create(Action<string>? sink, bool pages = true, bool messages = true, Func<DateTime>? now = null, Func<string, string>? redact = null) =>
+        sink is null || !(pages || messages) ? null : new ViewVerbose(sink, pages, messages, now ?? (() => DateTime.UtcNow), redact ?? (json => LogRedact.Message(json)));
+
+    public bool WantsPages => _pages;
+
+    public bool WantsMessages => _messages;
 
     public static string NavigationStarted(string uri) => "navigation started " + LogRedact.Address(uri);
 
@@ -38,15 +49,33 @@ internal sealed class ViewVerbose
     public static string ConsoleText(string? text)
     {
         var clean = Address.Replace(text ?? "", m => LogRedact.Address(m.Value));
+        // Any other scheme (wss:, blob:, data:) and relative addresses: nothing from a ? or # on.
+        clean = Query.Replace(clean, "");
         return clean.Length > ConsoleMax ? clean[..ConsoleMax] + "..." : clean;
     }
 
-    public void Page(string text) => Emit("page ", text);
+    public void Page(string text)
+    {
+        if (_pages)
+            Emit("page ", () => text);
+    }
 
     /// <summary>A message to or from the page; <paramref name="direction"/> is "in" or "out".</summary>
-    public void Message(string direction, string json) => Emit("messages ", direction + " " + LogRedact.Message(json));
+    public void Message(string direction, string json)
+    {
+        if (_messages)
+            Emit("messages ", () => direction + " " + _redact(json));
+    }
 
-    private void Emit(string tag, string text)
+    /// <summary>A message line that is not the message itself (the phone's sound: its kind and size only).</summary>
+    public void MessageNote(string text)
+    {
+        if (_messages)
+            Emit("messages ", () => text);
+    }
+
+    // The text is built only for a line the limit lets through.
+    private void Emit(string tag, Func<string> text)
     {
         try
         {
@@ -61,7 +90,7 @@ internal sealed class ViewVerbose
             }
             if (dropped is not null)
                 _sink(dropped);
-            _sink(tag + text);
+            _sink(tag + text());
         }
         catch (Exception)
         {

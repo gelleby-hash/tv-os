@@ -7,6 +7,63 @@ namespace TvLauncher.Tests;
 public sealed class WebAppViewTests
 {
     [Fact]
+    public void Mic_audio_note_has_no_payload()
+    {
+        var lines = new List<string>();
+        var verbose = ViewVerbose.Create(lines.Add)!;
+
+        verbose.MessageNote("out mic audio 375 bytes");
+
+        Assert.Equal("messages out mic audio 375 bytes", Assert.Single(lines));
+    }
+
+    [Fact]
+    public void A_dropped_line_never_runs_the_redaction()
+    {
+        var lines = new List<string>();
+        var now = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
+        var built = 0;
+        var verbose = ViewVerbose.Create(lines.Add, now: () => now, redact: json => { built++; return json; })!;
+
+        for (var i = 0; i < 30; i++)
+            verbose.Message("in", "{}");
+
+        Assert.Equal(20, built);
+        Assert.Equal(20, lines.Count);
+    }
+
+    [Theory]
+    [InlineData("WebSocket connection to 'wss://h.test/x?token=abc' failed", "token")]
+    [InlineData("loaded blob:https://h.test/id?key=abc ok", "key=abc")]
+    [InlineData("data:text/plain;base64,AAA#secret", "secret")]
+    [InlineData("fetch /api/items?key=abc failed", "key=abc")]
+    public void Console_text_loses_queries_of_any_scheme(string input, string leaked)
+    {
+        Assert.DoesNotContain(leaked, ViewVerbose.ConsoleText(input));
+    }
+
+    [Fact]
+    public void Pages_off_means_no_page_lines_reach_the_limit()
+    {
+        var lines = new List<string>();
+        var now = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
+        var verbose = ViewVerbose.Create(lines.Add, pages: false, messages: true, now: () => now)!;
+
+        for (var i = 0; i < 100; i++)
+            verbose.Page("console warning: x");
+        verbose.Message("in", "{}");
+
+        Assert.False(verbose.WantsPages);
+        Assert.Equal(["messages in {}"], lines);
+    }
+
+    [Fact]
+    public void Neither_kind_wanted_is_null()
+    {
+        Assert.Null(ViewVerbose.Create(_ => { }, pages: false, messages: false));
+    }
+
+    [Fact]
     public void Verbose_null_adds_no_handlers()
     {
         Assert.Null(ViewVerbose.Create(null));
@@ -54,7 +111,7 @@ public sealed class WebAppViewTests
     {
         var lines = new List<string>();
         var now = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
-        var verbose = ViewVerbose.Create(lines.Add, () => now)!;
+        var verbose = ViewVerbose.Create(lines.Add, now: () => now)!;
 
         for (var i = 0; i < 25; i++)
             verbose.Page("n " + i);

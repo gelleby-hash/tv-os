@@ -86,9 +86,9 @@ public sealed class WebAppView : IAppView
     /// <param name="devPort">The remote debugging port this app opens under <paramref name="dev"/>; none otherwise.</param>
     /// <param name="verbose">Receives the verbose lines tagged "page " or "messages "; null means no verbose handlers or DevTools subscriptions at all.</param>
     /// <param name="boostGain">The starting gain of the volume boost, used only when the entry has a <c>BoostGain</c>.</param>
-    public static async Task<WebAppView> CreateAsync(AppEntry entry, Panel host, bool dev, int devPort, double boostGain, Action<string> log, Action<string>? verbose = null)
+    public static async Task<WebAppView> CreateAsync(AppEntry entry, Panel host, bool dev, int devPort, double boostGain, Action<string> log, Action<string>? verbose = null, bool verbosePages = true, bool verboseMessages = true)
     {
-        var view = new WebAppView(entry, host, log, ViewVerbose.Create(verbose));
+        var view = new WebAppView(entry, host, log, ViewVerbose.Create(verbose, verbosePages, verboseMessages));
         var start = view.StartAsync(dev, devPort, boostGain);
         try
         {
@@ -141,12 +141,12 @@ public sealed class WebAppView : IAppView
         if (_entry.PhoneMic)
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.PhoneMic);
         // ArrowNav asks for a real mouse move in a player that shows its controls only for one.
-        if (_entry.PhoneMic || _entry.ExitWhenEmpty is not null || _entry.ArrowNav || _verbose is not null)
+        if (_entry.PhoneMic || _entry.ExitWhenEmpty is not null || _entry.ArrowNav || _verbose is { WantsMessages: true })
             core.WebMessageReceived += OnWebMessageReceived;
         if (_entry.BoostGain is not null)
             _boostScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.Boost(boostGain));
 
-        if (_verbose is not null)
+        if (_verbose is { WantsPages: true })
             await SubscribeConsoleAsync(core);
 
         core.Navigate(_entry.Url);
@@ -196,9 +196,16 @@ public sealed class WebAppView : IAppView
         await PressKeyAsync(AppKey.Microphone);
     }
 
-    public void PostPhoneMicAudio(ReadOnlyMemory<byte> pcm) => PostMessage(PhoneMicAudioMessage(pcm.Span));
+    public void PostPhoneMicAudio(ReadOnlyMemory<byte> pcm) => PostPhoneMicAudioMessage(pcm.Span);
 
     public void EndPhoneMic() => PostMessage(PhoneMicEndMessage);
+
+    // The sound itself never goes to the log, only that a chunk went and how big.
+    private void PostPhoneMicAudioMessage(ReadOnlySpan<byte> pcm)
+    {
+        _verbose?.MessageNote($"out mic audio {pcm.Length} bytes");
+        Core.PostWebMessageAsJson(PhoneMicAudioMessage(pcm));
+    }
 
     private void PostMessage(string json)
     {

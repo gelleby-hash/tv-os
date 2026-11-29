@@ -413,7 +413,7 @@ public partial class MainWindow : Window
     {
         var gain = entry.BoostGain is { } boost && _state.BoostOn ? boost : 1;
         var index = _config.Apps.ToList().FindIndex(a => a.Id == entry.Id);
-        var view = await WebAppView.CreateAsync(entry, Root, _dev, DevPortBase + index, gain, Log, AppVerbose(entry.Id));
+        var view = await WebAppView.CreateAsync(entry, Root, _dev, DevPortBase + index, gain, Log, AppVerbose(entry.Id), _config.Verbose.Pages, _config.Verbose.Messages);
         view.PhoneMicStopped += () => _mic?.OnPageStopped();
         return view;
     }
