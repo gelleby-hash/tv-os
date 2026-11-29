@@ -1,0 +1,108 @@
+using System.IO;
+using TvLauncher.Diagnostics;
+
+namespace TvLauncher.Tests;
+
+public sealed class VerboseCleanupTests : IDisposable
+{
+    private static readonly DateTime Now = new(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "verbose-cleanup-" + Guid.NewGuid().ToString("N"));
+
+    public VerboseCleanupTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, true); } catch (IOException) { }
+    }
+
+    private string Make(string relative, int bytes, DateTime lastWriteUtc)
+    {
+        var path = Path.Combine(_dir, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, new byte[bytes]);
+        File.SetLastWriteTimeUtc(path, lastWriteUtc);
+        return path;
+    }
+
+    [Fact]
+    public void Deletes_files_older_than_keep_days()
+    {
+        var old = Make("sub/old.log", 10, Now.AddDays(-8));
+        var result = VerboseCleanup.Run(_dir, [], 7, 1_000_000, Now, null);
+        Assert.False(File.Exists(old));
+        Assert.Equal((1, 10L), result);
+    }
+
+    [Fact]
+    public void Keeps_files_newer_than_keep_days()
+    {
+        var recent = Make("recent.log", 10, Now.AddDays(-6));
+        var result = VerboseCleanup.Run(_dir, [], 7, 1_000_000, Now, null);
+        Assert.True(File.Exists(recent));
+        Assert.Equal((0, 0L), result);
+    }
+
+    [Fact]
+    public void Deletes_oldest_first_until_under_the_cap()
+    {
+        var a = Make("a.log", 100, Now.AddDays(-3));
+        var b = Make("b.log", 100, Now.AddDays(-2));
+        var c = Make("c.log", 100, Now.AddDays(-1));
+        var result = VerboseCleanup.Run(_dir, [], 7, 250, Now, null);
+        Assert.False(File.Exists(a));
+        Assert.True(File.Exists(b));
+        Assert.True(File.Exists(c));
+        Assert.Equal((1, 100L), result);
+    }
+
+    [Fact]
+    public void Never_deletes_keep()
+    {
+        var keep = Make("keep.log", 100, Now.AddDays(-30));
+        var other = Make("other.log", 100, Now.AddDays(-1));
+        VerboseCleanup.Run(_dir, [], 7, 50, Now, keep);
+        Assert.True(File.Exists(keep));
+        Assert.False(File.Exists(other));
+    }
+
+    [Fact]
+    public void Skips_a_locked_file_and_carries_on()
+    {
+        var locked = Make("locked.log", 10, Now.AddDays(-9));
+        var old = Make("old.log", 10, Now.AddDays(-9));
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var result = VerboseCleanup.Run(_dir, [], 7, 1_000_000, Now, null);
+            Assert.Equal((1, 10L), result);
+        }
+        Assert.True(File.Exists(locked));
+        Assert.False(File.Exists(old));
+    }
+
+    [Fact]
+    public void Deletes_old_extra_files()
+    {
+        var oldExtra = Make("profile/chrome_debug.log", 10, Now.AddDays(-9));
+        var newExtra = Make("profile2/chrome_debug.log", 10, Now.AddDays(-1));
+        var result = VerboseCleanup.Run(Path.Combine(_dir, "verbose"), [oldExtra, newExtra, Path.Combine(_dir, "none.log")], 7, 1_000_000, Now, null);
+        Assert.False(File.Exists(oldExtra));
+        Assert.True(File.Exists(newExtra));
+        Assert.Equal((1, 10L), result);
+    }
+
+    [Fact]
+    public void Missing_folder_is_zero()
+    {
+        var result = VerboseCleanup.Run(Path.Combine(_dir, "nothing"), [], 7, 1_000_000, Now, null);
+        Assert.Equal((0, 0L), result);
+    }
+
+    [Fact]
+    public void Chromium_live_logs_name_each_profile()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "TvLauncher", "WebView2-youtube"));
+        Directory.CreateDirectory(Path.Combine(_dir, "TvLauncher", "other"));
+        var logs = VerboseCleanup.ChromiumLiveLogs(_dir);
+        Assert.Equal([Path.Combine(_dir, "TvLauncher", "WebView2-youtube", "chrome_debug.log")], logs);
+    }
+}

@@ -1,0 +1,88 @@
+using System.IO;
+
+namespace TvLauncher.Diagnostics;
+
+/// <summary>
+/// Keeps the verbose output from growing without end: deletes what is older than KeepDays, then the oldest
+/// until the folder fits the cap. Runs with Verbose off too, since the output of an earlier run stays.
+/// </summary>
+public static class VerboseCleanup
+{
+    /// <summary>The file Chromium keeps writing in a WebView2 profile when logging is on; the one place its name is set.</summary>
+    public const string ChromiumLogName = "chrome_debug.log";
+
+    /// <summary>The Chromium log path inside each <c>WebView2-*</c> profile folder under <c>TvLauncher</c> (they may not exist).</summary>
+    public static IReadOnlyList<string> ChromiumLiveLogs(string localAppData)
+    {
+        try
+        {
+            return Directory.GetDirectories(Path.Combine(localAppData, "TvLauncher"), "WebView2-*")
+                .Select(profile => Path.Combine(profile, ChromiumLogName))
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Deletes files under <paramref name="folder"/> and in <paramref name="extraFiles"/> last written more than
+    /// <paramref name="keepDays"/> before <paramref name="nowUtc"/>, then the oldest under the folder until it holds
+    /// at most <paramref name="maxBytes"/>. Never <paramref name="keep"/>; a file it cannot delete is skipped.
+    /// </summary>
+    public static (int Files, long Bytes) Run(string folder, IEnumerable<string> extraFiles, int keepDays, long maxBytes, DateTime nowUtc, string? keep)
+    {
+        var cutoff = nowUtc - TimeSpan.FromDays(keepDays);
+        int files = 0;
+        long bytes = 0;
+
+        bool TryDelete(FileInfo file)
+        {
+            try
+            {
+                var length = file.Length;
+                file.Delete();
+                files++;
+                bytes += length;
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        bool IsKept(FileInfo file) =>
+            keep is not null && string.Equals(Path.GetFullPath(file.FullName), Path.GetFullPath(keep), StringComparison.OrdinalIgnoreCase);
+
+        foreach (var path in extraFiles)
+        {
+            var file = new FileInfo(path);
+            if (file.Exists && !IsKept(file) && file.LastWriteTimeUtc < cutoff)
+                TryDelete(file);
+        }
+
+        if (!Directory.Exists(folder))
+            return (files, bytes);
+
+        var remaining = new List<FileInfo>();
+        foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories))
+        {
+            if (!IsKept(file) && file.LastWriteTimeUtc < cutoff && TryDelete(file))
+                continue;
+            remaining.Add(file);
+        }
+
+        var total = remaining.Sum(f => f.Length);
+        foreach (var file in remaining.Where(f => !IsKept(f)).OrderBy(f => f.LastWriteTimeUtc))
+        {
+            if (total <= maxBytes)
+                break;
+            var length = file.Length;
+            if (TryDelete(file))
+                total -= length;
+        }
+        return (files, bytes);
+    }
+}

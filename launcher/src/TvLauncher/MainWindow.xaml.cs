@@ -66,6 +66,8 @@ public partial class MainWindow : Window
     private DispatcherTimer? _photoTimer;
     private DispatcherTimer? _focusTimer;
     private ForegroundProbe? _probe;
+    private VerboseLog? _verbose;
+    private DispatcherTimer? _cleanupTimer;
     private DisplayProbe? _displayProbe;
     private NetworkWatcher? _network;
     private WindowsNetworkSource? _networkSource;
@@ -105,6 +107,9 @@ public partial class MainWindow : Window
             // shell, another window kept the foreground). Show() alone never asks for the front; Home's Activate does.
             Loaded += async (_, _) =>
             {
+                if (_config.Verbose.On)
+                    _verbose = VerboseLog.Open(Path.Combine(DataFolder, "verbose"), _timing);
+                StartVerboseCleanup();
                 WatchTheFront();
                 KeepAskingForFront();
                 await StartAsync();
@@ -503,6 +508,33 @@ public partial class MainWindow : Window
         timer.Start();
     }
 
+    // Deletes verbose output past KeepDays and over the size cap, at the start and every hour, off the UI thread.
+    // Runs with Verbose off too, since the output of an earlier run stays. A failure is logged and the next run tries again.
+    private void StartVerboseCleanup()
+    {
+        var settings = _config.Verbose ?? VerboseSettings.Off;
+        var folder = Path.Combine(DataFolder, "verbose");
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        void RunOnce() => _ = Task.Run(() =>
+        {
+            try
+            {
+                var (files, bytes) = VerboseCleanup.Run(folder, VerboseCleanup.ChromiumLiveLogs(localAppData),
+                    settings.KeepDays, settings.MaxMegabytes * 1024L * 1024L, DateTime.UtcNow, _verbose?.FilePath);
+                if (files > 0)
+                    _timing.Mark($"verbose cleanup: deleted {files} files, {bytes / (1024 * 1024)} MB");
+            }
+            catch (Exception ex)
+            {
+                _timing.Mark("verbose cleanup: failed: " + ex.GetType().Name + ": " + ex.Message);
+            }
+        });
+        RunOnce();
+        _cleanupTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(1) };
+        _cleanupTimer.Tick += (_, _) => RunOnce();
+        _cleanupTimer.Start();
+    }
+
     // Asks for the front at the start and, while Windows refuses (during the sign-in at a boot), again every
     // FrontAtStart.AskEvery. One line in the log says how it went.
     private void KeepAskingForFront()
@@ -862,6 +894,8 @@ public partial class MainWindow : Window
         _timing.Mark("stop");
         _photoTimer?.Stop();
         _focusTimer?.Stop();
+        _cleanupTimer?.Stop();
+        _verbose?.Dispose();
         _probe?.Dispose();
         _displayProbe?.Dispose();
         _network?.Dispose();
