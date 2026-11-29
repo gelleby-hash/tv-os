@@ -72,6 +72,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _keyFlushTimer;
     private DispatcherTimer? _cleanupTimer;
     private DisplayProbe? _displayProbe;
+    private ScreenWatch? _screenWatch;
     private NetworkWatcher? _network;
     private WindowsNetworkSource? _networkSource;
     private IReadOnlyList<string>? _photoUrls;
@@ -113,6 +114,7 @@ public partial class MainWindow : Window
                 if (_config.Verbose.On)
                     _verbose = VerboseLog.Open(Path.Combine(DataFolder, "verbose"), _timing);
                 StartVerboseCleanup();
+                StartVerboseScreen();
                 WatchTheFront();
                 KeepAskingForFront();
                 await StartAsync();
@@ -911,6 +913,7 @@ public partial class MainWindow : Window
         _cleanupTimer?.Stop();
         _keyFlushTimer?.Stop();
         _mouseWatch?.Dispose();
+        _screenWatch?.Dispose();
         _verbose?.Dispose();
         _probe?.Dispose();
         _displayProbe?.Dispose();
@@ -1002,6 +1005,32 @@ public partial class MainWindow : Window
                 verbose.Write(kind + " " + id, line[(space + 1)..]);
         };
     }
+
+    // Copies the composed picture of the launcher's screen twice a second, off this thread, and logs black spells.
+    private void StartVerboseScreen()
+    {
+        if (_verbose is not { } verbose || !_config.Verbose.Screen)
+            return;
+        try
+        {
+            var watch = new ScreenWatch(new DuplicationCopier(), new WindowInteropHelper(this).Handle, ScreenFrontNow,
+                text => verbose.Write("screen", text), Log, Path.Combine(DataFolder, "verbose", "screens"));
+            watch.Start();
+            _screenWatch = watch;
+        }
+        catch (Exception ex)
+        {
+            Log("verbose: screen part not started: " + ex.Message);
+        }
+    }
+
+    // Called on the screen watch's thread at a change: what is in front, read on this thread, waited for up to 1 s.
+    private ScreenFront ScreenFrontNow() => Dispatcher.Invoke(() =>
+    {
+        var id = _switcher?.CurrentAppId;
+        var view = id is null ? null : _switcher!.Views.OfType<WebAppView>().FirstOrDefault(v => v.Id == id);
+        return new ScreenFront(id ?? "home", view?.LastVideoTick, view?.AskedHardwareDrm ?? false);
+    }, DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(1)) ?? new ScreenFront("unknown", null, false);
 
     // Messages between the host and the home page, with the page's coordinates and addresses cut as for any app.
     private void HomeMessageLog(string direction, string json)

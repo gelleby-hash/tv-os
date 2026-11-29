@@ -12,6 +12,7 @@ namespace TvLauncher;
 /// launcher first: disable the TvLauncher task so its watchdog does not start one, then stop the TvLauncher
 /// process, because a running launcher's hook swallows the Home key and its topmost window covers the test),
 /// <c>--config &lt;path&gt;</c> (default: %ProgramData%\TvLauncher\launcher.json if present, else the one next to the exe).
+/// <c>--screen-test &lt;seconds&gt;</c> (measures the ways of copying the screen and exits; see <see cref="ScreenTest"/>).
 /// </summary>
 public partial class App : Application
 {
@@ -24,6 +25,12 @@ public partial class App : Application
     {
         base.OnStartup(e);
         var args = e.Args;
+        // A measurement, not a launcher: before the single-instance check, so it runs beside the launcher.
+        if (ScreenTest.Seconds(args) is { } seconds)
+        {
+            Shutdown(ScreenTest.Run(seconds));
+            return;
+        }
         var dev = args.Contains("--dev", StringComparer.OrdinalIgnoreCase);
         var keyTest = args.Contains("--keytest", StringComparer.OrdinalIgnoreCase);
         var configPath = ConfigPath(args);

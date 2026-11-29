@@ -230,10 +230,54 @@ public sealed class DisplayProbe : IDisposable
         return Line(screens);
     }
 
+    /// <summary>
+    /// Windows' SDR white level, in nits, for the screen named <paramref name="gdiName"/> (as <c>\\.\DISPLAY1</c>):
+    /// how bright SDR white is drawn on an HDR desktop (the "SDR content brightness" setting). Null if not read.
+    /// </summary>
+    public static double? SdrWhiteNits(string gdiName)
+    {
+        if (NativeMethods.GetDisplayConfigBufferSizes(NativeMethods.QDC_ONLY_ACTIVE_PATHS, out var pathCount, out var modeCount) != 0)
+            return null;
+        var paths = new NativeMethods.PATH_INFO[pathCount];
+        var modes = new NativeMethods.MODE_INFO[modeCount];
+        if (NativeMethods.QueryDisplayConfig(NativeMethods.QDC_ONLY_ACTIVE_PATHS, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero) != 0)
+            return null;
+        for (var i = 0; i < pathCount; i++)
+        {
+            var name = new NativeMethods.SOURCE_DEVICE_NAME
+            {
+                header = new NativeMethods.DEVICE_INFO_HEADER
+                {
+                    type = NativeMethods.GET_SOURCE_NAME,
+                    size = (uint)Marshal.SizeOf<NativeMethods.SOURCE_DEVICE_NAME>(),
+                    adapterId = paths[i].sourceInfo.adapterId,
+                    id = paths[i].sourceInfo.id,
+                },
+            };
+            if (NativeMethods.DisplayConfigGetDeviceInfo(ref name) != 0 || !string.Equals(name.viewGdiDeviceName, gdiName, StringComparison.OrdinalIgnoreCase))
+                continue;
+            var white = new NativeMethods.SDR_WHITE_LEVEL
+            {
+                header = new NativeMethods.DEVICE_INFO_HEADER
+                {
+                    type = NativeMethods.GET_SDR_WHITE_LEVEL,
+                    size = (uint)Marshal.SizeOf<NativeMethods.SDR_WHITE_LEVEL>(),
+                    adapterId = paths[i].targetInfo.adapterId,
+                    id = paths[i].targetInfo.id,
+                },
+            };
+            // The level is in thousandths of 80 nits (1000 is 80 nits).
+            return NativeMethods.DisplayConfigGetDeviceInfo(ref white) == 0 && white.level > 0 ? white.level / 1000.0 * 80 : null;
+        }
+        return null;
+    }
+
     private static class NativeMethods
     {
         public const uint QDC_ONLY_ACTIVE_PATHS = 0x00000002;
         public const uint MODE_INFO_TYPE_SOURCE = 1;
+        public const uint GET_SOURCE_NAME = 1;
+        public const uint GET_SDR_WHITE_LEVEL = 11;
         public const uint GET_ADVANCED_COLOR_INFO_2 = 15;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -301,6 +345,20 @@ public sealed class DisplayProbe : IDisposable
             public uint value, colorEncoding, bitsPerColorChannel, activeColorMode;
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct SOURCE_DEVICE_NAME
+        {
+            public DEVICE_INFO_HEADER header;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string viewGdiDeviceName;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SDR_WHITE_LEVEL
+        {
+            public DEVICE_INFO_HEADER header;
+            public uint level;
+        }
+
         public const uint DEVICE_NOTIFY_WINDOW_HANDLE = 0;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -343,5 +401,11 @@ public sealed class DisplayProbe : IDisposable
 
         [DllImport("user32.dll")]
         public static extern int DisplayConfigGetDeviceInfo(ref ADVANCED_COLOR_INFO_2 requestPacket);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int DisplayConfigGetDeviceInfo(ref SOURCE_DEVICE_NAME requestPacket);
+
+        [DllImport("user32.dll")]
+        public static extern int DisplayConfigGetDeviceInfo(ref SDR_WHITE_LEVEL requestPacket);
     }
 }
