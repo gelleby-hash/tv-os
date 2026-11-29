@@ -53,14 +53,16 @@ internal sealed unsafe class CaptureCopier : IScreenCopier
         var monitor = ScreenOutput.MonitorOf(window);
         if (_output?.Monitor != monitor || _closed)
             Start(monitor);
-        var image = Next();
+        if (Next() is not { } image)
+            return null;
         var (average, brightest) = image.Brightness();
         if (thumbnailPath is not null)
             image.SaveThumbnail(thumbnailPath);
         return new ScreenSample(DateTime.UtcNow, average, brightest, watch.Elapsed.TotalMilliseconds);
     }
 
-    private ScreenImage Next()
+    // Null while a new capture has delivered no picture yet: the next copy tries again.
+    private ScreenImage? Next()
     {
         Direct3D11CaptureFrame? frame;
         lock (_gate)
@@ -69,7 +71,7 @@ internal sealed unsafe class CaptureCopier : IScreenCopier
             _newest = null;
         }
         // The first picture of a new capture comes within a few frames.
-        for (var waited = 0; frame is null && _last is null && waited < 50; waited++)
+        for (var waited = 0; frame is null && _last is null && waited < 25; waited++)
         {
             Thread.Sleep(10);
             lock (_gate)
@@ -81,7 +83,7 @@ internal sealed unsafe class CaptureCopier : IScreenCopier
         if (frame is null)
         {
             if (_last is null)
-                throw new ScreenCopyException("the capture gave no picture in 500 ms");
+                return null;
             SamePictures++;
             return _last;
         }

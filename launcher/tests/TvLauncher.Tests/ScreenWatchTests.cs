@@ -12,11 +12,12 @@ public sealed class ScreenWatchTests
     private readonly FakeCopier _copier = new();
     private readonly List<string> _verbose = [];
     private readonly List<string> _log = [];
+    private readonly ManualTime _time = new();
     private ScreenFront _front = new("youtube", "tick t=12.0 playing", ProtectedVideo: false);
 
-    private ScreenWatch Watch() => new(_copier, Launcher, () => _front, _verbose.Add, _log.Add, Screens);
+    private ScreenWatch Watch() => new(_copier, Launcher, () => _front, _verbose.Add, _log.Add, Screens, _time);
 
-    // One copy a half second apart, as the watch's thread takes them.
+    // One copy a half second apart, as the watch's thread takes them. NaN: the copier has no new picture yet.
     private void Run(ScreenWatch watch, params double[] brightest)
     {
         foreach (var b in brightest)
@@ -24,6 +25,7 @@ public sealed class ScreenWatchTests
             _copier.Brightest = b;
             watch.Tick();
             _copier.Now = _copier.Now.AddSeconds(0.5);
+            _time.Advance(TimeSpan.FromSeconds(0.5));
         }
     }
 
@@ -97,6 +99,30 @@ public sealed class ScreenWatchTests
     }
 
     [Fact]
+    public void No_new_picture_never_stops_the_watch()
+    {
+        using var watch = Watch();
+
+        Run(watch, double.NaN, double.NaN, double.NaN, double.NaN, 0.8, double.NaN, double.NaN, 0.8);
+
+        Assert.DoesNotContain(_verbose, l => l.StartsWith("stopped"));
+        Assert.Empty(_log);
+        Assert.Single(_verbose, l => l.StartsWith("watching"));
+        Assert.Equal(8, _copier.Windows.Count);
+    }
+
+    [Fact]
+    public void A_black_screen_that_stops_presenting_still_reaches_black()
+    {
+        using var watch = Watch();
+
+        Run(watch, 0.8, 0, double.NaN, double.NaN, double.NaN);
+
+        Assert.Single(_verbose, l => l.StartsWith("black; app youtube"));
+        Assert.DoesNotContain(_verbose, l => l.StartsWith("stopped"));
+    }
+
+    [Fact]
     public void A_failing_front_or_listener_never_stops_the_watch()
     {
         var watch = new ScreenWatch(_copier, Launcher, () => throw new InvalidOperationException("dispatcher gone"), _verbose.Add, _log.Add, Screens);
@@ -127,6 +153,8 @@ public sealed class ScreenWatchTests
             Windows.Add(window);
             if (Fail is not null)
                 throw new ScreenCopyException(Fail);
+            if (double.IsNaN(Brightest))
+                return null;
             if (thumbnailPath is not null)
                 Thumbnails.Add(thumbnailPath);
             return new ScreenSample(Now, 0.3, Brightest, 3);

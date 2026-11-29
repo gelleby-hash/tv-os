@@ -28,11 +28,26 @@ public sealed class BlackDetectorTests
     {
         var detector = new BlackDetector();
 
+        // A single dark copy between pictures, and two dark copies well under the hold apart.
         Assert.Null(detector.Add(Dark(0)));
-        Assert.Null(detector.Add(Dark(0.4)));
         Assert.Null(detector.Add(Picture(0.5)));
         Assert.Null(detector.Add(Dark(1.0)));
+        Assert.Null(detector.Add(Dark(1.3)));
         Assert.Null(detector.Add(Picture(1.5)));
+    }
+
+    [Fact]
+    public void Two_dark_copies_an_interval_apart_are_black_despite_jitter()
+    {
+        foreach (var apart in new[] { 0.498, 0.5, 0.502 })
+        {
+            var detector = new BlackDetector();
+            Assert.Null(detector.Add(Dark(0)));
+
+            var change = detector.Add(Dark(apart));
+
+            Assert.Equal(new BlackChange(true, T0, null), change);
+        }
     }
 
     [Fact]

@@ -8,13 +8,15 @@ namespace TvLauncher.Diagnostics;
 /// first so an HDR desktop comes as it is composed (scRGB) rather than turned into SDR by Windows. Each copy takes the
 /// latest desktop picture; when nothing on the screen has changed since the last copy Windows has no new picture to
 /// give, and the last one is measured again. Windows ends a duplication when the screen's mode changes (HDR on or off,
-/// a new resolution): it is then made again, up to <see cref="RestartTries"/> times, before the copy fails.
+/// a new resolution): it is then made again, up to <see cref="RestartTries"/> times, before the copy fails. A new
+/// duplication may have no picture to give while the screen stays still: the copy then returns null ("no new picture
+/// yet") after <see cref="FirstWaits"/> short waits, and the next copy tries again.
 /// </summary>
 internal sealed unsafe class DuplicationCopier : IScreenCopier
 {
     private const int RestartTries = 5;
-    private const uint FirstWaitMs = 100;
-    private const int FirstWaits = 10;
+    private const uint FirstWaitMs = 50;
+    private const int FirstWaits = 5;
     private static readonly TimeSpan RestartWait = TimeSpan.FromMilliseconds(200);
     private const int DXGI_ERROR_WAIT_TIMEOUT = unchecked((int)0x887A0027);
     private const int DXGI_ERROR_ACCESS_LOST = unchecked((int)0x887A0026);
@@ -45,14 +47,15 @@ internal sealed unsafe class DuplicationCopier : IScreenCopier
         var monitor = ScreenOutput.MonitorOf(window);
         if (_output?.Monitor != monitor)
             Start(monitor);
-        var image = Next();
+        if (Next() is not { } image)
+            return null;
         var (average, brightest) = image.Brightness();
         if (thumbnailPath is not null)
             image.SaveThumbnail(thumbnailPath);
         return new ScreenSample(DateTime.UtcNow, average, brightest, watch.Elapsed.TotalMilliseconds);
     }
 
-    private ScreenImage Next()
+    private ScreenImage? Next()
     {
         var firstWaits = 0;
         var restarted = false;
@@ -71,7 +74,7 @@ internal sealed unsafe class DuplicationCopier : IScreenCopier
                 }
                 if (++firstWaits < FirstWaits)
                     continue;
-                throw new ScreenCopyException($"desktop duplication gave no first picture in {FirstWaits * FirstWaitMs} ms");
+                return null;
             }
             if (hr == DXGI_ERROR_ACCESS_LOST && !restarted)
             {
@@ -92,7 +95,9 @@ internal sealed unsafe class DuplicationCopier : IScreenCopier
                         SamePictures++;
                         return _last;
                     }
-                    continue;
+                    if (++firstWaits < FirstWaits)
+                        continue;
+                    return null;
                 }
                 texture = Com.Query(resource, IID_ID3D11Texture2D);
                 if (texture == IntPtr.Zero)

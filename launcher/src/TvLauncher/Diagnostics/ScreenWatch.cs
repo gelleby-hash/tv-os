@@ -11,8 +11,10 @@ public sealed record ScreenFront(string App, string? LastVideoTick, bool Protect
 /// The verbose log's Screen part: twice a second, on its own thread, a copy of the composed screen the launcher is on,
 /// measured for black (<see cref="BlackDetector"/>). Each change is a line, <c>black</c> or <c>picture back after N.N s</c>,
 /// with the app in front and the video part's last tick, and a thumbnail in the screens folder; a summary line each
-/// minute. A copy that fails stops the part for good, with one line in each log. Nothing here throws into the launcher,
-/// and the window's thread never waits for a copy.
+/// minute. A copy with no new picture yet (a new copier on a still screen) is not a failure: until a picture comes the
+/// last copy's values stand for the screen, so a screen that goes black and stops changing still reaches black. A copy
+/// that fails stops the part for good, with one line in each log. Nothing here throws into the launcher, and the
+/// window's thread never waits for a copy.
 /// </summary>
 public sealed class ScreenWatch : IDisposable
 {
@@ -31,6 +33,8 @@ public sealed class ScreenWatch : IDisposable
     private Thread? _thread;
     private bool _stopped;
     private bool _described;
+    private ScreenSample? _lastSample;
+    private long _lastSampleStamp;
     private DateTime? _minuteFrom;
     private int _copies;
     private double _brightness, _copyMs, _longest;
@@ -89,26 +93,40 @@ public sealed class ScreenWatch : IDisposable
     {
         if (_stopped || _stop.IsSet)
             return false;
-        if (Copy(null) is not { } sample)
+        var sample = Copy(null);
+        if (_stopped)
             return false;
-        if (!_described)
+        if (sample is not null)
         {
-            _described = true;
-            _verbose("watching: " + _copier.Description);
+            if (!_described)
+            {
+                _described = true;
+                _verbose("watching: " + _copier.Description);
+            }
+            _lastSample = sample;
+            _lastSampleStamp = _time.GetTimestamp();
+            Count(sample);
         }
-        Count(sample);
+        else if (_lastSample is { } last)
+        {
+            // No new picture: the screen as last copied, now.
+            sample = last with { At = last.At + _time.GetElapsedTime(_lastSampleStamp) };
+        }
+        else
+        {
+            return true;
+        }
         if (_detector.Add(sample) is { } change)
             Report(change);
         return !_stopped;
     }
 
+    // Null for no new picture yet, and when the copy failed (the part is then stopped).
     private ScreenSample? Copy(string? thumbnail)
     {
         try
         {
-            if (_copier.Copy(_window, thumbnail) is { } sample)
-                return sample;
-            Stop("the copy gave no picture");
+            return _copier.Copy(_window, thumbnail);
         }
         catch (Exception ex)
         {

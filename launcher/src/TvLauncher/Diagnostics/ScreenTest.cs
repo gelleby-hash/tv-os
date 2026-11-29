@@ -78,6 +78,7 @@ internal static class ScreenTest
         report.AppendLine(name + ":");
         var copies = new List<ScreenSample>();
         string? failure = null;
+        var noPicture = 0;
         var ownBefore = Process.GetCurrentProcess().TotalProcessorTime;
         var dwmBefore = DwmTime();
         var pcBefore = PcTimes();
@@ -96,7 +97,7 @@ internal static class ScreenTest
                 if (copier.Copy(IntPtr.Zero, last ? thumbnail : null) is { } sample)
                     copies.Add(sample);
                 else
-                    failure = "no picture";
+                    noPicture++;
             }
             catch (Exception ex)
             {
@@ -112,7 +113,7 @@ internal static class ScreenTest
         if (copier is not null)
         {
             report.AppendLine("  method: " + copier.Description);
-            report.AppendLine(Invariant($"  copies: {copies.Count} made") + (failure is null ? ", none failed" : ", then failed: " + failure));
+            report.AppendLine(Invariant($"  copies: {copies.Count} made") + (noPicture > 0 ? Invariant($", {noPicture} with no new picture yet") : "") + (failure is null ? ", none failed" : ", then failed: " + failure));
             if (copies.Count > 0)
             {
                 var ms = copies.Select(c => c.CopyMs).ToList();
