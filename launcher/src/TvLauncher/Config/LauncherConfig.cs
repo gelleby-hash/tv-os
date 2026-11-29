@@ -44,7 +44,8 @@ public sealed record AppEntry(
     string? BackPage = null,
     string? BackPageMark = null,
     string? PlayerLayer = null,
-    string? FocusFirst = null);
+    string? FocusFirst = null,
+    string? PlayerExpand = null);
 
 /// <summary>An app the family picks on the home row, with one or more versions; the first is the default.</summary>
 public sealed record AppDefinition(string Id, string Name, string? Icon, IReadOnlyList<AppEntry> Versions)
@@ -308,7 +309,8 @@ public sealed class LauncherConfig
             string.IsNullOrWhiteSpace(a.BackPage) ? null : a.BackPage.Trim(),
             string.IsNullOrWhiteSpace(a.BackPageMark) ? null : a.BackPageMark.Trim(),
             string.IsNullOrWhiteSpace(a.PlayerLayer) ? null : a.PlayerLayer.Trim(),
-            string.IsNullOrWhiteSpace(a.FocusFirst) ? null : a.FocusFirst.Trim());
+            string.IsNullOrWhiteSpace(a.FocusFirst) ? null : a.FocusFirst.Trim(),
+            string.IsNullOrWhiteSpace(a.PlayerExpand) ? null : a.PlayerExpand.Trim());
     }
 
     // Missing means no configured place: the viewer's choice or Windows location decides (LocationResolver).
@@ -465,6 +467,10 @@ public sealed class LauncherConfig
         // A CSS selector, with ArrowNav: the item the first press goes to while nothing has the focus, when the page
         // shows it (Plex's Play on a title page, which took 5 to 7 presses from the top left, 2026-11-29).
         public string? FocusFirst { get; set; }
+        // A CSS selector, with ArrowNav: the button that turns the app's small player into its full one, pressed when a
+        // video starts soon after the viewer's OK while the player is small (Plex starts new playback in its bar at
+        // the bottom while that bar is open, and the bar's Expand Player is for a mouse, 2026-11-29).
+        public string? PlayerExpand { get; set; }
         // The versions of this app, each read with the rules of an app's own fields (a Url and the rest).
         public List<RawApp?>? Versions { get; set; }
 

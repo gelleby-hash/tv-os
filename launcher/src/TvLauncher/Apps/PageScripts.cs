@@ -220,6 +220,7 @@ internal static class PageScripts
           const AFTER_PLAYER = __AFTER_PLAYER__;
           const PLAYER_LAYER = __PLAYER_LAYER__;
           const FOCUS_FIRST = __FOCUS_FIRST__;
+          const PLAYER_EXPAND = __PLAYER_EXPAND__;
           const DIRS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
           const PICK = 'a[href], a[data-testid], button, input, select, textarea, [role="button"], [role="tab"], [role="link"], [tabindex]:not([tabindex="-1"])';
           const deep = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
@@ -663,7 +664,46 @@ internal static class PageScripts
             } catch (err) { console.warn('tv menu', err); }
           });
 
+          // PLAYER_EXPAND (an app's PlayerExpand, a CSS selector) names the button that turns the app's small player
+          // into its full one. Plex starts new playback in the state its player is in, so while its bar at the bottom
+          // is open (a film restored from the last visit, or one left playing with Back) a film the viewer starts plays
+          // there, and the bar's Expand Player is at opacity 0, for a mouse (2026-11-29). A video that starts within
+          // 15 s of the viewer's OK, with no player filling the screen, presses it once, as a mouse would: Plex takes a
+          // script's pointer press, not a click() or a script's Enter (measured). Playback the viewer did not start
+          // with OK (left playing by Back, the next advert) stays where it is. Resume on the film already in the bar
+          // starts nothing (Plex leaves it paused there), so OK on the FOCUS_FIRST item (Plex's Play or Resume) that
+          // 1.5 s later still has the focus, with the player still small, presses it too; Plex's own "Resume from"
+          // choice takes the focus, and then the film starts from there.
+          let okAt = -Infinity;
+          const expandPlayer = () => {
+            const b = PLAYER_EXPAND && !playerLayer() ? document.querySelector(PLAYER_EXPAND) : null;
+            if (!b) return;
+            okAt = -Infinity;
+            const r = b.getBoundingClientRect();
+            const at = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse',
+              isPrimary: true, clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2) };
+            const up = Object.assign({}, at, { buttons: 0 });
+            b.dispatchEvent(new PointerEvent('pointerdown', at));
+            b.dispatchEvent(new MouseEvent('mousedown', at));
+            b.dispatchEvent(new PointerEvent('pointerup', up));
+            b.dispatchEvent(new MouseEvent('mouseup', up));
+            b.dispatchEvent(new MouseEvent('click', up));
+          };
+          window.addEventListener('play', (ev) => {
+            try {
+              if (ev.target && ev.target.tagName === 'VIDEO' && performance.now() - okAt <= 15000) expandPlayer();
+            } catch (e) { console.warn('tv player expand', e); }
+          }, true);
+          const okPressed = () => {
+            const at = okAt = performance.now(), on = deep();
+            if (!PLAYER_EXPAND || !FOCUS_FIRST || !on || on !== document.querySelector(FOCUS_FIRST)) return;
+            setTimeout(() => {
+              try { if (okAt === at && deep() === on) expandPlayer(); } catch (e) { console.warn('tv player expand', e); }
+            }, 1500);
+          };
+
           window.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') try { okPressed(); } catch (e) { console.warn('tv player expand', e); }
             const layer = playerLayer();
             // A player page of its own: Disney+'s /play/, Netflix's /watch/ (Netflix seeks on Left and Right and sets
             // its volume on Up and Down itself; its video is in layers that are not fixed, 2026-11-21).
@@ -739,12 +779,12 @@ internal static class PageScripts
     /// <summary>
     /// The arrows' script. Each setting is a CSS selector, or null: FocusAfterPlayer names the page button that takes
     /// the focus once the player layer closes, PlayerLayer the player round a video filling the screen, FocusFirst
-    /// the item the first press goes to when nothing has the focus. Each goes in as a JSON string, so no selector can
-    /// end the script.
+    /// the item the first press goes to when nothing has the focus, PlayerExpand the button that turns a small player
+    /// into the full one. Each goes in as a JSON string, so no selector can end the script.
     /// </summary>
-    public static string ArrowNav(string? focusAfterPlayer, string? playerLayer = null, string? focusFirst = null) =>
+    public static string ArrowNav(string? focusAfterPlayer, string? playerLayer = null, string? focusFirst = null, string? playerExpand = null) =>
         ArrowNavScript.Replace("__AFTER_PLAYER__", Json(focusAfterPlayer)).Replace("__PLAYER_LAYER__", Json(playerLayer))
-            .Replace("__FOCUS_FIRST__", Json(focusFirst));
+            .Replace("__FOCUS_FIRST__", Json(focusFirst)).Replace("__PLAYER_EXPAND__", Json(playerExpand));
 
     private static string Json(string? selector) => selector is null ? "null" : JsonSerializer.Serialize(selector);
 

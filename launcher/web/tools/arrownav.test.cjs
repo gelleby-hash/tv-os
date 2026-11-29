@@ -208,7 +208,7 @@ function primeHome({ shown = 'Pacers' } = {}) {
 
 // afterPlayer: the app's FocusAfterPlayer selector, put in the script as the launcher does (PageScripts.ArrowNav);
 // playerLayer and focusFirst likewise its PlayerLayer and FocusFirst.
-function run(doc, pathname, parts, [width, height] = [1920, 1080], afterPlayer = null, { playerLayer = null, focusFirst = null } = {}) {
+function run(doc, pathname, parts, [width, height] = [1920, 1080], afterPlayer = null, { playerLayer = null, focusFirst = null, playerExpand = null } = {}) {
   doc.head = new El('head');
   doc.documentElement.add(doc.head);
   doc.createElement = (tag) => new El(tag);
@@ -238,7 +238,8 @@ function run(doc, pathname, parts, [width, height] = [1920, 1080], afterPlayer =
   page = Object.assign({ document: doc, handlers, warnings, scrolls, clock: 0, tick: 1000, timers: [], posted: [] }, parts);
   page.runTimers = () => { const t = page.timers.splice(0); for (const fn of t) fn(); };
   vm.runInContext(script.replace('__AFTER_PLAYER__', JSON.stringify(afterPlayer)).replace('__PLAYER_LAYER__', JSON.stringify(playerLayer))
-    .replace('__FOCUS_FIRST__', JSON.stringify(focusFirst)), ctx, { filename: 'ArrowNav' });
+    .replace('__FOCUS_FIRST__', JSON.stringify(focusFirst))
+    .replace('__PLAYER_EXPAND__', JSON.stringify(playerExpand)), ctx, { filename: 'ArrowNav' });
   return page;
 }
 
@@ -1531,7 +1532,8 @@ test('prime search: Right reaches the last tile when it lies under "next 5 title
 // its buttons; minimised, the video sits in a bar at the bottom (Player-miniPlayerContainer-<hash>).
 const PLEX_LAYER = '[class*="Player-fullPlayerContainer"]';
 const PLEX_FIRST = '[data-testid="preplay-play"]';
-function plexPage({ title = false, player = null, playerLayer = PLEX_LAYER, focusFirst = PLEX_FIRST } = {}) {
+const PLEX_EXPAND = '[data-testid="expandPlayerButton"]';
+function plexPage({ title = false, player = null, playerLayer = PLEX_LAYER, focusFirst = PLEX_FIRST, playerExpand = PLEX_EXPAND } = {}) {
   const body = new El('body');
   const doc = { body, documentElement: new El('html'), activeElement: body, fullscreenElement: null, querySelectorAll: (s) => body.querySelectorAll(s),
     elementFromPoint: () => body };
@@ -1558,9 +1560,12 @@ function plexPage({ title = false, player = null, playerLayer = PLEX_LAYER, focu
   const b = (label, x) => new El('button', { 'aria-label': label }, [x, 1017, 30, 30]);
   const back10 = b('Skip Back 10 Seconds', 900), pause = b('Pause', 935), fwd30 = b('Skip Forward 30 Seconds', 970), close = b('Close Player', 1040);
   const minimise = new El('button', { 'aria-label': 'Minimise Player' }, [10, 20, 30, 30]);
+  // In the bar, Expand Player lies over the video's thumbnail at opacity 0, for a mouse.
+  const expand = new El('button', { 'data-testid': 'expandPlayerButton', 'aria-label': 'Expand Player' }, [8, 992, 142, 80], { opacity: '0' });
+  if (player === 'mini') layer.add(expand);
   if (player) { layer.add(video, minimise, back10, pause, fwd30, close); body.add(new El('div', { class: 'PlayerContainer-container-DtCwJl' }, [0, 0, 1920, 1080]).add(layer)); }
-  return run(doc, '/desktop/', { collapse, home, posters, scroller, content, poster, play, bookmark, layer, video, minimise, back10, pause, fwd30, close },
-    undefined, null, { playerLayer, focusFirst });
+  return run(doc, '/desktop/', { collapse, home, posters, scroller, content, poster, play, bookmark, layer, video, minimise, back10, pause, fwd30, close, expand },
+    undefined, null, { playerLayer, focusFirst, playerExpand });
 }
 
 // Owner, 2026-11-29: Right stopped at about the 9th poster, so the rest of every row was out of reach. The row's
@@ -1645,4 +1650,88 @@ test('plex: minimised to the bar at the bottom, the video is not a player, and t
   const ev = press(p, 'ArrowRight');
   assert.ok(ev.prevented);
   assert.equal(focused(p), 'Play');
+});
+
+// Plex opens new playback in the state its player is in: in its bar at the bottom while that bar is open (a film
+// restored from the last visit, or one left playing with Back), and its Expand Player button there is at opacity 0,
+// for a mouse, so the remote could not open the full player (2026-11-29). Plex takes a script's pointer press on it,
+// not a click() or a script's Enter (measured).
+const playEvent = (p, target) => { for (const h of p.handlers) if (h.type === 'play') h.fn({ type: 'play', target }); };
+const pressed = (b) => ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].every(t => (b.events || []).some(e => e.startsWith(t + '@')));
+
+test('plex: playback starting in the bar after the viewer\'s OK opens the full player, with a pointer press on Expand Player', () => {
+  const p = plexPage({ title: true, player: 'mini' });
+  assert.ok(p.handlers.some(h => h.type === 'play' && h.capture), 'listens for play on window, in the capture phase (play does not bubble)');
+  p.play.focus();
+  press(p, 'Enter');
+  playEvent(p, p.video);
+  assert.ok(pressed(p.expand), 'pressed as a mouse would');
+  playEvent(p, p.video);
+  assert.equal(p.expand.events.filter(e => e.startsWith('click@')).length, 1, 'once per OK');
+});
+
+test('plex: playback the viewer did not start with OK (left playing in the bar by Back, the next advert) stays in the bar', () => {
+  const p = plexPage({ title: true, player: 'mini' });
+  playEvent(p, p.video);
+  assert.equal(p.expand.events, undefined);
+  press(p, 'ArrowDown');
+  playEvent(p, p.video);
+  assert.equal(p.expand.events, undefined, 'an arrow is not OK');
+});
+
+test('plex: playback starting long after the OK stays in the bar', () => {
+  const p = plexPage({ title: true, player: 'mini' });
+  press(p, 'Enter');
+  p.clock += 20000;
+  playEvent(p, p.video);
+  assert.equal(p.expand.events, undefined);
+});
+
+test('plex: without PlayerExpand, or with the player already full, nothing is pressed', () => {
+  const p = plexPage({ title: true, player: 'mini', playerExpand: null });
+  press(p, 'Enter');
+  playEvent(p, p.video);
+  assert.equal(p.expand.events, undefined);
+  const full = plexPage({ title: true, player: 'full' });
+  const expand = new El('button', { 'data-testid': 'expandPlayerButton' }, [8, 992, 142, 80], { opacity: '0' });
+  full.document.body.add(expand);
+  press(full, 'Enter');
+  playEvent(full, full.video);
+  assert.equal(expand.events, undefined, 'the full player needs no expanding');
+});
+
+// Resume on the film already in the bar starts nothing: Plex leaves it paused there, so no video starts (2026-11-29).
+test('plex: OK on Play that starts nothing, with the film in the bar, opens the full player a moment later', () => {
+  const p = plexPage({ title: true, player: 'mini' });
+  p.play.focus();
+  press(p, 'Enter');
+  assert.equal(p.expand.events, undefined, 'not at once');
+  p.runTimers();
+  assert.ok(pressed(p.expand));
+});
+
+test('plex: OK on Play that opens Plex\'s Resume choice (the focus moves into it) leaves the bar alone', () => {
+  const p = plexPage({ title: true, player: 'mini' });
+  p.play.focus();
+  press(p, 'Enter');
+  p.bookmark.focus();   // stands in for Plex's "Resume from" choice taking the focus
+  p.runTimers();
+  assert.equal(p.expand.events, undefined);
+});
+
+test('plex: OK on anything but the FocusFirst button leaves the bar alone', () => {
+  const p = plexPage({ title: true, player: 'mini' });
+  p.poster.focus();
+  press(p, 'Enter');
+  p.runTimers();
+  assert.equal(p.expand.events, undefined);
+});
+
+test('plex: OK on Play whose film then starts presses Expand Player once, not again a moment later', () => {
+  const p = plexPage({ title: true, player: 'mini' });
+  p.play.focus();
+  press(p, 'Enter');
+  playEvent(p, p.video);
+  p.runTimers();
+  assert.equal(p.expand.events.filter(e => e.startsWith('click@')).length, 1);
 });

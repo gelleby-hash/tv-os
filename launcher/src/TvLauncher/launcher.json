@@ -88,6 +88,7 @@
       "BoostGain": 4,
       "PlayerLayer": "[class*=\"Player-fullPlayerContainer\"]",
       "FocusFirst": "[data-testid=\"preplay-play\"]",
+      "PlayerExpand": "[data-testid=\"expandPlayerButton\"]",
       "Icon": "icons/plex.svg"
     }
   ],

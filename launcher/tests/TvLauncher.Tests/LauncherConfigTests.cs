@@ -939,9 +939,11 @@ public sealed class LauncherConfigTests : IDisposable
         var plain = LauncherConfig.Load(Write(OneApp(GoodFields + ", \"PlayerLayer\": \"  \""))).Apps.Single().Default;
         Assert.Null(plain.PlayerLayer);
         Assert.Null(plain.FocusFirst);
+        Assert.Null(plain.PlayerExpand);
         var set = LauncherConfig.Load(Write(OneApp(GoodFields
-            + ", \"PlayerLayer\": \" [class*=\\\"Player\\\"] \", \"FocusFirst\": \" [data-testid=\\\"x\\\"] \""))).Apps.Single().Default;
+            + ", \"PlayerLayer\": \" [class*=\\\"Player\\\"] \", \"FocusFirst\": \" [data-testid=\\\"x\\\"] \", \"PlayerExpand\": \" [data-testid=\\\"e\\\"] \""))).Apps.Single().Default;
         Assert.Equal("[class*=\"Player\"]", set.PlayerLayer);
+        Assert.Equal("[data-testid=\"e\"]", set.PlayerExpand);
         Assert.Equal("[data-testid=\"x\"]", set.FocusFirst);
     }
 
@@ -954,6 +956,8 @@ public sealed class LauncherConfigTests : IDisposable
         var plex = apps.Single(a => a.Id == "plex").Default;
         Assert.Equal("[class*=\"Player-fullPlayerContainer\"]", plex.PlayerLayer);
         Assert.Equal("[data-testid=\"preplay-play\"]", plex.FocusFirst);
+        // It opens new playback in its bar at the bottom while that bar is open, whose Expand Player is for a mouse.
+        Assert.Equal("[data-testid=\"expandPlayerButton\"]", plex.PlayerExpand);
         Assert.Equal(4, plex.BoostGain);
         Assert.Contains("--autoplay-policy=no-user-gesture-required", plex.BrowserArgs);
         Assert.True(plex.ArrowNav);
@@ -961,6 +965,7 @@ public sealed class LauncherConfigTests : IDisposable
         {
             Assert.Null(other.PlayerLayer);
             Assert.Null(other.FocusFirst);
+            Assert.Null(other.PlayerExpand);
         }
     }
 

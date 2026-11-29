@@ -84,6 +84,9 @@ public sealed class PageScriptsTests
         var none = PageScripts.ArrowNav(null);
         Assert.Contains("const PLAYER_LAYER = null;", none);
         Assert.Contains("const FOCUS_FIRST = null;", none);
+        Assert.Contains("const PLAYER_EXPAND = null;", none);
+        Assert.Contains("const PLAYER_EXPAND = \"[data-testid=\\u0022e\\u0022]\";", PageScripts.ArrowNav(null, null, null, "[data-testid=\"e\"]"));
+        Assert.DoesNotContain("__PLAYER_EXPAND__", none);
         var script = PageScripts.ArrowNav(null, "[class*=\"p\"] </script>", "[data-testid=\"x\"]");
         Assert.Contains("const PLAYER_LAYER = \"[class*=\\u0022p\\u0022] \\u003C/script\\u003E\";", script);
         Assert.Contains("const FOCUS_FIRST = \"[data-testid=\\u0022x\\u0022]\";", script);
