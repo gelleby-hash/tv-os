@@ -66,10 +66,10 @@ class El {
     return (t === 'A' && ('href' in a || 'data-testid' in a)) || ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(t)
       || ['button', 'tab', 'link'].includes(a.role) || ('tabindex' in a && String(a.tabindex) !== '-1');
   }
-  // The script's item selector, 'video', or [attr="value"] (a FocusAfterPlayer selector).
+  // The script's item selector, 'video', or [attr="value"] (a FocusAfterPlayer selector), or 'iframe'.
   querySelectorAll(sel) {
     const attr = sel.match(/^\[([\w-]+)="([^"]*)"\]$/);
-    const want = sel === 'video' ? (k) => k.tagName === 'VIDEO' : attr ? (k) => k.attrs[attr[1]] === attr[2] : (k) => k.picked();
+    const want = sel === 'video' || sel === 'iframe' ? (k) => k.tagName === sel.toUpperCase() : attr ? (k) => k.attrs[attr[1]] === attr[2] : (k) => k.picked();
     const out = []; const walk = (e) => { for (const k of e.children) { if (want(k)) out.push(k); walk(k); } }; walk(this); return out;
   }
   // As in a browser, only an item, or an element with a tabindex (even -1), takes the focus.
@@ -1734,4 +1734,51 @@ test('plex: OK on Play whose film then starts presses Expand Player once, not ag
   playEvent(p, p.video);
   p.runTimers();
   assert.equal(p.expand.events.filter(e => e.startsWith('click@')).length, 1);
+});
+
+// Plex's sign-in (app.plex.tv/auth) holds its buttons in a frame of its own (app.plex.tv/auth-form), and the focus stays
+// on the outer page's body, so the remote's arrows found nothing: Continue with Google, Apple or Email needed the air
+// mouse (owner, 2026-11-29; measured in a fresh profile). The frame has its own copy of the script, which takes the
+// keys once the focus is inside.
+function signInPage({ crossOrigin = false, hidden = false } = {}) {
+  const body = new El('body');
+  const doc = { body, documentElement: new El('html'), activeElement: body, fullscreenElement: null, querySelectorAll: (s) => body.querySelectorAll(s),
+    elementFromPoint: () => body };
+  doc.documentElement.add(body);
+  const inner = new El('body');
+  const innerDoc = { body: inner, documentElement: new El('html'), querySelectorAll: (s) => inner.querySelectorAll(s) };
+  innerDoc.documentElement.add(inner);
+  // Inside the frame, measured from its own top left (the frame is 440 x 443 at 740, 369).
+  const terms = new El('a', { href: '/terms', 'aria-label': 'Terms of Service' }, [180, 175, 110, 20]);
+  const google = new El('button', { 'aria-label': 'Continue with Google' }, [0, 239, 440, 50]);
+  const apple = new El('button', { 'aria-label': 'Continue with Apple' }, [0, 306, 440, 50]);
+  const email = new El('button', { 'aria-label': 'Continue with Email' }, [0, 373, 440, 50]);
+  inner.add(terms, google, apple, email);
+  const frame = new El('iframe', { src: 'https://app.plex.tv/auth-form/' }, hidden ? [0, 0, 0, 0] : [740, 369, 440, 443]);
+  Object.defineProperty(frame, 'contentDocument', { get() { if (crossOrigin) throw new Error('Blocked a frame from accessing a cross-origin frame'); return innerDoc; } });
+  body.add(frame);
+  return run(doc, '/auth/', { frame, terms, google, apple, email });
+}
+
+test('frames: a press that finds nothing on the page goes into a visible frame from the same site, on its first button', () => {
+  const p = signInPage();
+  const ev = press(p, 'ArrowDown');
+  assert.ok(ev.prevented);
+  assert.equal(focused(p), 'Continue with Google', 'its first button, not the Terms of Service link in the text above');
+});
+
+test('frames: a frame from another site, or one that measures nothing, is left alone', () => {
+  for (const opts of [{ crossOrigin: true }, { hidden: true }]) {
+    const p = signInPage(opts);
+    press(p, 'ArrowDown');
+    assert.equal(p.document.activeElement, p.document.body, JSON.stringify(opts));
+  }
+});
+
+test('frames: a page with items of its own keeps the arrows on them, never jumping into a frame', () => {
+  const p = signInPage();
+  const own = new El('button', { 'aria-label': 'Own button' }, [100, 100, 200, 50]);
+  p.document.body.add(own);
+  press(p, 'ArrowDown');
+  assert.equal(focused(p), 'Own button');
 });

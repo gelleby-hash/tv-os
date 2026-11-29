@@ -580,6 +580,25 @@ internal static class PageScripts
             return rank(found, false);
           };
 
+          // A page whose items are all inside a frame of its own: Plex's sign-in (app.plex.tv/auth) holds Continue with
+          // Google, Apple and Email in an auth-form frame while the focus stays on the outer page's body, so the arrows
+          // found nothing (2026-11-29). The first button of a visible frame from the same site (its first link when it has
+          // no button), in page order; the frame's own copy of this script takes the keys once the focus is inside.
+          const intoFrame = () => {
+            for (const f of document.querySelectorAll('iframe')) {
+              const r = f.getBoundingClientRect();
+              if (r.width < 4 || r.height < 4 || !onScreen(r)) continue;
+              let d = null;
+              try { d = f.contentDocument; } catch (e) { continue; }
+              if (!d || !d.body) continue;
+              const all = items(d);
+              if (!all.length) continue;
+              const order = (i) => (i.e.tagName === 'A' ? 1e6 : 0) + i.r.top + i.r.left / 4;
+              return all.reduce((a, b) => (order(b) < order(a) ? b : a)).e;
+            }
+            return null;
+          };
+
           // The player draws its control bar only for a pointer, never for a key (measured 2026-10-31), so in the player
           // each key also nudges a pointer at the middle of the screen, a pixel to one side and then the other.
           let side = 1;
@@ -883,6 +902,9 @@ internal static class PageScripts
               const named = start && !outside && FOCUS_FIRST ? document.querySelector(FOCUS_FIRST) : null;
               const to = named && usable(named) && onScreen(face(named).getBoundingClientRect()) ? named
                 : start ? first(outside ? modal : null) : next(cur, d);
+              // Nothing on the page at all: into a frame that holds the page's items (Plex's sign-in).
+              const framed = !to && start ? intoFrame() : null;
+              if (framed) { framed.focus({ preventScroll: true }); return; }
               // Nothing within a screen up or down: the page moves on a little, so it can show more.
               if (!to && !start && d[1] !== 0) window.scrollBy({ top: d[1] * Math.round(innerHeight / 3), behavior: quick ? 'instant' : 'smooth' });
               if (!to) return;
