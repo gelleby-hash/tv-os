@@ -20,6 +20,7 @@
       "Back": "History",
       "DirectPauseFallback": false,
       "ArrowNav": true,
+      "PlayerControls": "disney-web-player-ui",
       "Icon": "icons/disney.svg"
     },
     {
@@ -90,6 +91,7 @@
       "FocusFirst": "[data-testid=\"preplay-play\"]",
       "PlayerExpand": "[data-testid=\"expandPlayerButton\"]",
       "PlayerBack": "Close Player",
+      "PlayerControls": "[class*=\"Menu-menuPortal\"]",
       "HideElements": "[class*=\"Player-fullPlayerContainer\"] > [class*=\"AudioVideoFullPlayer-overlayButton\"]",
       "Icon": "icons/plex.svg"
     }

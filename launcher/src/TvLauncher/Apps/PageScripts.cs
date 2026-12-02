@@ -360,6 +360,7 @@ internal static class PageScripts
           const PLAYER_LAYER = __PLAYER_LAYER__;
           const FOCUS_FIRST = __FOCUS_FIRST__;
           const PLAYER_EXPAND = __PLAYER_EXPAND__;
+          const PLAYER_CONTROLS = __PLAYER_CONTROLS__;
           const DIRS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
           const PICK = 'a[href], a[data-testid], button, input, select, textarea, [role="button"], [role="tab"], [role="link"], [tabindex]:not([tabindex="-1"])';
           const deep = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
@@ -628,12 +629,15 @@ internal static class PageScripts
           // player is the element round the video that takes the focus, and it holds the controls (2026-11-21).
           // PLAYER_LAYER (an app's PlayerLayer, a CSS selector) names the player round such a video where nothing tells:
           // Plex's is a layer that is not fixed, at the title page's address (2026-11-29). Minimised, its video is
-          // small and it is no player.
+          // small and it is no player. Nor is a video that is not shown: after Back from a film, Disney+'s new player
+          // stays in every page, fixed, its video at the mini PC's full 1280 x 720 with visibility hidden, and every
+          // page counted as a player, so the arrows moved nothing (2026-12-02).
           const playerLayer = () => {
             const watch = /\/watch\//.test(location.pathname);
             for (const v of document.querySelectorAll('video')) {
               const r = v.getBoundingClientRect();
               if (r.width < innerWidth * 0.9 || r.height < innerHeight * 0.9) continue;
+              if (getComputedStyle(v).visibility === 'hidden') continue;
               if (PLAYER_LAYER) { const named = v.closest(PLAYER_LAYER); if (named) return named; }
               for (let p = v; p; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return p;
               if (watch) for (let p = v.parentElement; p; p = p.parentElement)
@@ -663,15 +667,63 @@ internal static class PageScripts
           // watching. Left, Right and OK stay the player's while nothing is picked, and again once the controls fade.
           // A player's buttons: an item holding other items is a box of them, not one (Netflix focuses its controls box
           // itself after a key, and Left and Right must still seek then, 2026-11-21).
-          const controls = (layer) => { const all = items(layer); return all.filter(a => !all.some(b => b !== a && a.e.contains(b.e))); };
+          // PLAYER_CONTROLS (an app's PlayerControls, a CSS selector) names elements outside the layer that hold the
+          // player's buttons. Disney+'s new player keeps its controls in an element beside the one the video is in,
+          // each in a shadow root, so no button was ever found and Up and Down did nothing; Plex draws the list a
+          // setting opens (its subtitles) under the page's body, and the arrows moved between the buttons behind it
+          // (owner, 2026-12-02). While such an element shows buttons (the last one that does), they are the player's
+          // buttons, and the arrows stay among them; with none, the layer's own, as before.
+          const through = (root) => {
+            const all = items(root);
+            for (const e of [root, ...root.querySelectorAll('*')]) if (e.shadowRoot) all.push(...through(e.shadowRoot));
+            return all;
+          };
+          const outside = (layer) => {
+            if (!PLAYER_CONTROLS) return null;
+            try {
+              const roots = document.querySelectorAll(PLAYER_CONTROLS);
+              for (let i = roots.length - 1; i >= 0; i--) {
+                if (layer.contains(roots[i])) continue;
+                const all = through(roots[i]);
+                if (all.length) return all;
+              }
+            } catch (e) { console.warn('tv player controls', e); }
+            return null;
+          };
+          // Inside something the page marks as turned off: the bare button inside a control Disney+ has disabled.
+          const turnedOff = (e) => { for (let p = e.parentElement; p; p = p.parentElement) if (p.getAttribute('aria-disabled') === 'true') return true; return false; };
+          const controls = (layer) => {
+            const all = (outside(layer) || items(layer)).filter(a => !turnedOff(a.e));
+            const held = (a) => all.filter(b => b !== a && a.e.contains(b.e));
+            // A button drawn as a box (role button) round one bare button out of the tab order is that button:
+            // Disney+'s controls, where the box has the label, the focus and the disabled state (2026-12-02).
+            const shells = all.filter(a => { if (a.e.getAttribute('role') !== 'button') return false; const k = held(a); return k.length === 1 && k[0].e.getAttribute('tabindex') === '-1'; });
+            return all.filter(a => shells.includes(a) || (!held(a).length && !shells.some(s => s.e.contains(a.e))));
+          };
+          const menuItem = (e) => /^menuitem/.test(e.getAttribute('role') || '');
+          // An entry of a list: a menu's item, or one of a list of choices (Disney+'s subtitles are radio buttons).
+          const entry = (e) => /^(menuitem|radio$|option$)/.test(e.getAttribute('role') || '');
           // Pause or Play first where there is one: Netflix has no button at the bottom middle, and the nearest was Next
-          // episode, which a stray OK would press (2026-11-21).
+          // episode, which a stray OK would press (2026-11-21). With a menu open, its first entry.
           const startIn = (layer) => {
-            const found = [];
-            for (const { e, r } of controls(layer)) if (onScreen(r))
-              found.push({ e, score: /^(pause|play)$/i.test((e.getAttribute('aria-label') || '').trim()) ? -1
-                : Math.hypot(r.left + r.width / 2 - innerWidth / 2, r.top + r.height / 2 - innerHeight) });
+            const shown = controls(layer).filter(c => onScreen(c.r)), menu = shown.some(c => menuItem(c.e));
+            const found = shown.map(({ e, r }) => ({ e, score: menu ? (menuItem(e) ? 0 : 1e6) + r.top + r.left / 4
+              : /^(pause|play)$/i.test((e.getAttribute('aria-label') || '').trim()) ? -1
+              : Math.hypot(r.left + r.width / 2 - innerWidth / 2, r.top + r.height / 2 - innerHeight) }));
             return rank(found, true);
+          };
+          // A press as a mouse makes it. Plex takes one on its Expand Player button and on a menu's entries, where a
+          // script's click() does nothing (measured 2026-11-29 and 2026-12-02); Disney+'s entries take one too.
+          const mousePress = (b) => {
+            const r = b.getBoundingClientRect();
+            const at = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse',
+              isPrimary: true, clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2) };
+            const up = Object.assign({}, at, { buttons: 0 });
+            b.dispatchEvent(new PointerEvent('pointerdown', at));
+            b.dispatchEvent(new MouseEvent('mousedown', at));
+            b.dispatchEvent(new PointerEvent('pointerup', up));
+            b.dispatchEvent(new MouseEvent('mouseup', up));
+            b.dispatchEvent(new MouseEvent('click', up));
           };
           // Prime draws no focus mark on its player buttons (outline none, a clear background, 2026-11-15): the
           // picked one gets the launcher's own.
@@ -681,12 +733,54 @@ internal static class PageScripts
           // button, so two buttons looked picked (2026-11-21).
           pickStyle.textContent = '[data-tv-pick] { outline: 3px solid #fff !important; outline-offset: 4px !important; }'
             + ' html:has([data-tv-pick]) :focus:not([data-tv-pick]) { outline: none !important; }';
+          // A page's style does not reach into a shadow root (Disney+'s buttons): there the outline goes on the button
+          // itself.
+          const shadowed = (e) => e.getRootNode() !== document;
           const mark = (e) => {
-            if (marked && marked !== e) marked.removeAttribute('data-tv-pick');
+            if (marked && marked !== e) {
+              marked.removeAttribute('data-tv-pick');
+              if (shadowed(marked)) { marked.style.removeProperty('outline'); marked.style.removeProperty('outline-offset'); }
+            }
             marked = e;
             if (!e) return;
             if (!pickStyle.parentNode) (document.head || document.documentElement).appendChild(pickStyle);
             e.setAttribute('data-tv-pick', '');
+            if (shadowed(e)) { e.style.setProperty('outline', '3px solid #fff', 'important'); e.style.setProperty('outline-offset', '4px', 'important'); }
+          };
+          const pickOn = (to, layer) => {
+            to.focus({ preventScroll: true });
+            mark(to);
+            // An entry below the edge of a list that scrolls (Plex's subtitles) is brought into view.
+            if (!layer.contains(to)) face(to).scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+          };
+          // What OK on a picked button did, looked at a moment later. opened: the button stayed and more buttons came
+          // (Plex's Settings panel, well to the left of its button), so Up and Down from it go into them first. opener:
+          // the button went and a list's entries came (Plex's subtitles in place of the player's buttons, Disney+'s
+          // in place of its Settings list), so the pick moves into the list, on the entry marked as chosen or else
+          // the first, and back to the button once the list has gone and the button is there again. Nothing when the
+          // viewer has moved the pick meanwhile.
+          let opened = null, opener = null;
+          const settle = (layer, pressed, before) => {
+            const was = new Set(before.map(i => i.e));
+            const later = (waits) => setTimeout(() => {
+              try {
+                if (marked && marked !== pressed) return;
+                const now = controls(layer), has = (e) => now.some(i => i.e === e);
+                const more = () => { if (waits.length > 1) later(waits.slice(1)); };
+                if (has(pressed)) {
+                  const fresh = now.filter(i => !was.has(i.e));
+                  if (fresh.length) opened = { by: pressed, items: new Set(fresh.map(i => i.e)) }; else more();
+                } else if (opener && has(opener)) { const to = opener; opener = null; pickOn(to, layer); }
+                else {
+                  const fresh = now.filter(i => !was.has(i.e) && entry(i.e) && onScreen(i.r));
+                  if (!fresh.length) { more(); return; }
+                  const order = (i) => (i.e.getAttribute('aria-checked') === 'true' ? -1e6 : 0) + i.r.top + i.r.left / 4;
+                  opener = pressed;
+                  pickOn(fresh.reduce((a, b) => (order(b) < order(a) ? b : a)).e, layer);
+                }
+              } catch (e) { console.warn('tv player buttons', e); }
+            }, waits[0]);
+            later([150, 250, 400]);
           };
           const pickKey = (layer, ev) => {
             const d = DIRS[ev.key];
@@ -702,15 +796,28 @@ internal static class PageScripts
             if (!picked && (!d || d[1] === 0)) return false;
             ev.preventDefault();
             ev.stopImmediatePropagation();
-            if (picked && !d) { cur.click(); afterPlayer(layer); return true; }
+            if (picked && !d) {
+              if (entry(cur)) mousePress(cur); else cur.click();
+              settle(layer, cur, buttons);
+              afterPlayer(layer);
+              return true;
+            }
             if (picked) {
-              const to = next(cur, d, layer, buttons);
-              if (to) { to.focus({ preventScroll: true }); mark(to); }
-              else if (d[1] !== 0) { layer.focus({ preventScroll: true }); mark(null); }
+              const into = d[1] !== 0 && opened && opened.by === cur ? buttons.filter(i => opened.items.has(i.e)) : [];
+              const to = (into.length && next(cur, d, layer, into)) || next(cur, d, layer, buttons);
+              if (to) pickOn(to, layer);
+              // Past the top or bottom row: back to watching. Not out of a list, which stays open. A layer that
+              // cannot take the focus (Disney+'s) leaves it on the button, which then gives it up.
+              else if (d[1] !== 0 && !entry(cur)) {
+                layer.focus({ preventScroll: true });
+                const on = deep();
+                if (own(on)) on.blur();
+                mark(null);
+              }
               return true;
             }
             // The controls come a moment after the launcher's mouse move, so a press with none yet tries again.
-            const pick = () => { const to = startIn(layer); if (to) { to.focus({ preventScroll: true }); mark(to); } return !!to; };
+            const pick = () => { const to = startIn(layer); if (to) pickOn(to, layer); return !!to; };
             const later = (waits) => setTimeout(() => {
               try { if (!pick() && waits.length > 1) later(waits.slice(1)); } catch (e) { console.warn('tv player buttons', e); }
             }, waits[0]);
@@ -837,15 +944,7 @@ internal static class PageScripts
             const b = PLAYER_EXPAND && !playerLayer() ? document.querySelector(PLAYER_EXPAND) : null;
             if (!b) return;
             okAt = -Infinity;
-            const r = b.getBoundingClientRect();
-            const at = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse',
-              isPrimary: true, clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2) };
-            const up = Object.assign({}, at, { buttons: 0 });
-            b.dispatchEvent(new PointerEvent('pointerdown', at));
-            b.dispatchEvent(new MouseEvent('mousedown', at));
-            b.dispatchEvent(new PointerEvent('pointerup', up));
-            b.dispatchEvent(new MouseEvent('mouseup', up));
-            b.dispatchEvent(new MouseEvent('click', up));
+            mousePress(b);
           };
           window.addEventListener('play', (ev) => {
             try {
@@ -860,6 +959,16 @@ internal static class PageScripts
             }, 1500);
           };
 
+          // The key-up of a key the picker took is kept from the page too: Disney+'s buttons act on it as well, so OK
+          // pressed and let go at once on Settings opened its list and shut it again (measured 2026-12-02).
+          let taken = null;
+          window.addEventListener('keyup', (ev) => {
+            if (ev.key !== taken) return;
+            taken = null;
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+          }, true);
+
           window.addEventListener('keydown', (ev) => {
             if (ev.key === 'Enter') try { okPressed(); } catch (e) { console.warn('tv player expand', e); }
             const layer = playerLayer();
@@ -870,7 +979,7 @@ internal static class PageScripts
               nudge();
               try { if (layer) wake(); } catch (e) { console.warn('tv player wake', e); }
               if (layer && ev.key === 'Escape') afterPlayer(layer);
-              try { if (layer && pickKey(layer, ev)) return; } catch (e) { console.warn('tv player buttons', e); }
+              try { if (layer && pickKey(layer, ev)) { taken = ev.key; return; } } catch (e) { console.warn('tv player buttons', e); }
               try { if (layer) intoPlayer(layer, ev); } catch (e) { console.warn('tv player focus', e); }
               return;
             }
@@ -941,11 +1050,14 @@ internal static class PageScripts
     /// The arrows' script. Each setting is a CSS selector, or null: FocusAfterPlayer names the page button that takes
     /// the focus once the player layer closes, PlayerLayer the player round a video filling the screen, FocusFirst
     /// the item the first press goes to when nothing has the focus, PlayerExpand the button that turns a small player
-    /// into the full one. Each goes in as a JSON string, so no selector can end the script.
+    /// into the full one, PlayerControls the elements outside the player layer that hold the player's buttons. Each
+    /// goes in as a JSON string, so no selector can end the script.
     /// </summary>
-    public static string ArrowNav(string? focusAfterPlayer, string? playerLayer = null, string? focusFirst = null, string? playerExpand = null) =>
+    public static string ArrowNav(string? focusAfterPlayer, string? playerLayer = null, string? focusFirst = null, string? playerExpand = null,
+        string? playerControls = null) =>
         ArrowNavScript.Replace("__AFTER_PLAYER__", Json(focusAfterPlayer)).Replace("__PLAYER_LAYER__", Json(playerLayer))
-            .Replace("__FOCUS_FIRST__", Json(focusFirst)).Replace("__PLAYER_EXPAND__", Json(playerExpand));
+            .Replace("__FOCUS_FIRST__", Json(focusFirst)).Replace("__PLAYER_EXPAND__", Json(playerExpand))
+            .Replace("__PLAYER_CONTROLS__", Json(playerControls));
 
     private static string Json(string? selector) => selector is null ? "null" : JsonSerializer.Serialize(selector);
 

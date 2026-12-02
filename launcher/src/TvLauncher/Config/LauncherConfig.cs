@@ -46,7 +46,8 @@ public sealed record AppEntry(
     string? PlayerLayer = null,
     string? FocusFirst = null,
     string? PlayerExpand = null,
-    string? PlayerBack = null);
+    string? PlayerBack = null,
+    string? PlayerControls = null);
 
 /// <summary>An app the family picks on the home row, with one or more versions; the first is the default.</summary>
 public sealed record AppDefinition(string Id, string Name, string? Icon, IReadOnlyList<AppEntry> Versions)
@@ -312,7 +313,8 @@ public sealed class LauncherConfig
             string.IsNullOrWhiteSpace(a.PlayerLayer) ? null : a.PlayerLayer.Trim(),
             string.IsNullOrWhiteSpace(a.FocusFirst) ? null : a.FocusFirst.Trim(),
             string.IsNullOrWhiteSpace(a.PlayerExpand) ? null : a.PlayerExpand.Trim(),
-            string.IsNullOrWhiteSpace(a.PlayerBack) ? null : a.PlayerBack.Trim());
+            string.IsNullOrWhiteSpace(a.PlayerBack) ? null : a.PlayerBack.Trim(),
+            string.IsNullOrWhiteSpace(a.PlayerControls) ? null : a.PlayerControls.Trim());
     }
 
     // Missing means no configured place: the viewer's choice or Windows location decides (LocationResolver).
@@ -476,6 +478,11 @@ public sealed class LauncherConfig
         // The label of the player's button Back presses while its player is open (Plex: "Close Player"; Back went back in
         // history and left the film playing, with sound, in Plex's bar at the bottom, 2026-11-29). Elsewhere Back is as before.
         public string? PlayerBack { get; set; }
+        // A CSS selector, with ArrowNav: elements outside the player layer that hold the player's buttons. While one
+        // shows buttons, Up or Down picks among those and the arrows stay among them (Disney+'s new player keeps its
+        // controls beside the element the video is in, and Plex draws the list a setting opens under the page's body:
+        // the remote reached neither, 2026-12-02).
+        public string? PlayerControls { get; set; }
         // The versions of this app, each read with the rules of an app's own fields (a Url and the rest).
         public List<RawApp?>? Versions { get; set; }
 

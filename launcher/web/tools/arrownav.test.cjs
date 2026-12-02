@@ -29,6 +29,12 @@ class El {
     this.shadowRoot = null;
     this.scrolled = null;
     this.isConnected = true;
+    // What the script sets on the element itself with style.setProperty: name to value, with ' !important'.
+    this.inline = {};
+    Object.defineProperties(this.style, {
+      setProperty: { value: (n, v, pri) => { this.inline[n] = v + (pri ? ' !' + pri : ''); } },
+      removeProperty: { value: (n) => { delete this.inline[n]; } },
+    });
     // Only what the script uses: add, remove, contains.
     const el = this;
     const names = () => (el.attrs.class || '').split(' ').filter(Boolean);
@@ -38,7 +44,13 @@ class El {
       contains: (n) => names().includes(n),
     };
   }
-  add(...kids) { for (const k of kids) { k.parentElement = this; this.children.push(k); } return this; }
+  // A shadow root's children have no parent element; holder is where they are kept.
+  add(...kids) { for (const k of kids) { k.parentElement = this.host ? null : this; k.holder = this; this.children.push(k); } return this; }
+  // As attachShadow gives: querySelectorAll from outside does not see into it, and getRootNode() inside gives it.
+  attachShadow() { const s = new El('#shadow'); s.host = this; s.activeElement = null; this.shadowRoot = s; return s; }
+  getRootNode() { let e = this; while (e.parentElement) e = e.parentElement; return e.holder && e.holder.host ? e.holder : page.document; }
+  // Out of the page, as remove() does.
+  remove() { const h = this.holder; if (h) h.children.splice(h.children.indexOf(this), 1); this.parentElement = this.holder = null; this.isConnected = false; }
   appendChild(k) { return this.add(k), k; }
   get parentNode() { return this.parentElement; }
   getAttribute(n) { return n in this.attrs ? String(this.attrs[n]) : null; }
@@ -47,7 +59,7 @@ class El {
   hasAttribute(n) { return n in this.attrs; }
   // As in a browser, an element in something not displayed measures nothing.
   getBoundingClientRect() {
-    for (let e = this; e; e = e.parentElement) if (e.style.display === 'none') return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
+    for (let e = this; e; e = e.parentElement || (e.holder && e.holder.host)) if (e.style.display === 'none') return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
     const [left, top, width, height] = this.rect; return { left, top, width, height, right: left + width, bottom: top + height };
   }
   contains(o) { for (let p = o; p; p = p.parentElement) if (p === this) return true; return false; }
@@ -66,16 +78,26 @@ class El {
     return (t === 'A' && ('href' in a || 'data-testid' in a)) || ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(t)
       || ['button', 'tab', 'link'].includes(a.role) || ('tabindex' in a && String(a.tabindex) !== '-1');
   }
-  // The script's item selector, 'video', or [attr="value"] (a FocusAfterPlayer selector), or 'iframe'.
+  // The script's item selector, a tag name ('video', 'iframe', a PlayerControls element), '*', [attr="value"] (a
+  // FocusAfterPlayer selector) or [attr*="part"] (a PlayerControls selector).
   querySelectorAll(sel) {
-    const attr = sel.match(/^\[([\w-]+)="([^"]*)"\]$/);
-    const want = sel === 'video' || sel === 'iframe' ? (k) => k.tagName === sel.toUpperCase() : attr ? (k) => k.attrs[attr[1]] === attr[2] : (k) => k.picked();
+    const attr = sel.match(/^\[([\w-]+)="([^"]*)"\]$/), part = sel.match(/^\[([\w-]+)\*="([^"]*)"\]$/);
+    const want = sel === '*' ? () => true : /^[a-z][\w-]*$/.test(sel) ? (k) => k.tagName === sel.toUpperCase() : attr ? (k) => k.attrs[attr[1]] === attr[2]
+      : part ? (k) => String(k.attrs[part[1]] || '').includes(part[2]) : (k) => k.picked();
     const out = []; const walk = (e) => { for (const k of e.children) { if (want(k)) out.push(k); walk(k); } }; walk(this); return out;
   }
   // As in a browser, only an item, or an element with a tabindex (even -1), takes the focus.
+  // Inside a shadow root, the root's activeElement is the element and the document's is the outermost host.
   focus(opts) {
     if (!this.picked() && !this.hasAttribute('tabindex')) return;
-    page.document.activeElement = this; this.focusOpts = opts;
+    let e = this;
+    for (let root = e.getRootNode(); root !== page.document; root = e.getRootNode()) { root.activeElement = e; e = root.host; }
+    page.document.activeElement = e; this.focusOpts = opts;
+  }
+  blur() {
+    let e = this;
+    for (let root = e.getRootNode(); root !== page.document; root = e.getRootNode()) { if (root.activeElement !== e) return; root.activeElement = null; e = root.host; }
+    if (page.document.activeElement === e) page.document.activeElement = page.document.body;
   }
   // Records what the script sends it: a pointer as type@x,y, a key as type:key.
   dispatchEvent(e) { (this.events = this.events || []).push(e.key !== undefined ? e.type + ':' + e.key : e.type + '@' + e.clientX + ',' + e.clientY); return true; }
@@ -207,8 +229,8 @@ function primeHome({ shown = 'Pacers' } = {}) {
 }
 
 // afterPlayer: the app's FocusAfterPlayer selector, put in the script as the launcher does (PageScripts.ArrowNav);
-// playerLayer and focusFirst likewise its PlayerLayer and FocusFirst.
-function run(doc, pathname, parts, [width, height] = [1920, 1080], afterPlayer = null, { playerLayer = null, focusFirst = null, playerExpand = null } = {}) {
+// playerLayer, focusFirst, playerExpand and playerControls likewise its PlayerLayer, FocusFirst, PlayerExpand and PlayerControls.
+function run(doc, pathname, parts, [width, height] = [1920, 1080], afterPlayer = null, { playerLayer = null, focusFirst = null, playerExpand = null, playerControls = null } = {}) {
   doc.head = new El('head');
   doc.documentElement.add(doc.head);
   doc.createElement = (tag) => new El(tag);
@@ -239,7 +261,7 @@ function run(doc, pathname, parts, [width, height] = [1920, 1080], afterPlayer =
   page.runTimers = () => { const t = page.timers.splice(0); for (const fn of t) fn(); };
   vm.runInContext(script.replace('__AFTER_PLAYER__', JSON.stringify(afterPlayer)).replace('__PLAYER_LAYER__', JSON.stringify(playerLayer))
     .replace('__FOCUS_FIRST__', JSON.stringify(focusFirst))
-    .replace('__PLAYER_EXPAND__', JSON.stringify(playerExpand)), ctx, { filename: 'ArrowNav' });
+    .replace('__PLAYER_EXPAND__', JSON.stringify(playerExpand)).replace('__PLAYER_CONTROLS__', JSON.stringify(playerControls)), ctx, { filename: 'ArrowNav' });
   return page;
 }
 
@@ -1533,7 +1555,7 @@ test('prime search: Right reaches the last tile when it lies under "next 5 title
 const PLEX_LAYER = '[class*="Player-fullPlayerContainer"]';
 const PLEX_FIRST = '[data-testid="preplay-play"]';
 const PLEX_EXPAND = '[data-testid="expandPlayerButton"]';
-function plexPage({ title = false, player = null, playerLayer = PLEX_LAYER, focusFirst = PLEX_FIRST, playerExpand = PLEX_EXPAND } = {}) {
+function plexPage({ title = false, player = null, playerLayer = PLEX_LAYER, focusFirst = PLEX_FIRST, playerExpand = PLEX_EXPAND, playerControls = null } = {}) {
   const body = new El('body');
   const doc = { body, documentElement: new El('html'), activeElement: body, fullscreenElement: null, querySelectorAll: (s) => body.querySelectorAll(s),
     elementFromPoint: () => body };
@@ -1565,7 +1587,7 @@ function plexPage({ title = false, player = null, playerLayer = PLEX_LAYER, focu
   if (player === 'mini') layer.add(expand);
   if (player) { layer.add(video, minimise, back10, pause, fwd30, close); body.add(new El('div', { class: 'PlayerContainer-container-DtCwJl' }, [0, 0, 1920, 1080]).add(layer)); }
   return run(doc, '/desktop/', { collapse, home, posters, scroller, content, poster, play, bookmark, layer, video, minimise, back10, pause, fwd30, close, expand },
-    undefined, null, { playerLayer, focusFirst, playerExpand });
+    undefined, null, { playerLayer, focusFirst, playerExpand, playerControls });
 }
 
 // Owner, 2026-11-29: Right stopped at about the 9th poster, so the rest of every row was out of reach. The row's
@@ -1781,4 +1803,318 @@ test('frames: a page with items of its own keeps the arrows on them, never jumpi
   p.document.body.add(own);
   press(p, 'ArrowDown');
   assert.equal(focused(p), 'Own button');
+});
+
+// Disney+'s new site (measured 2026-12-02 at the mini PC's 1280 x 720): after Back from a film, its player element
+// stays in every page, fixed, holding a video of 1280 x 720 with no source and visibility hidden. It filled the
+// window, so every page counted as an open player and the arrows moved nothing (owner, 2026-12-02).
+function leftOverPlayer({ visibility = 'hidden' } = {}) {
+  const body = new El('body');
+  const doc = { body, documentElement: new El('html'), activeElement: body, fullscreenElement: null, querySelectorAll: (s) => body.querySelectorAll(s),
+    elementFromPoint: () => body };
+  doc.documentElement.add(body);
+  const tiles = ['T1', 'T2', 'T3'].map((n, i) => new El('a', { 'data-testid': 'set-item', 'aria-label': n }, [48 + i * 300, 147, 292, 426]));
+  const layer = new El('dwp-player-everywhere', {}, [0, 0, 1280, 720], { position: 'fixed' });
+  const video = new El('video', {}, [0, 0, 1280, 720], { visibility });
+  body.add(...tiles, layer.add(video));
+  return run(doc, '/en-gb/browse/entity-2fdd0e1d', { tiles, layer, video }, [1280, 720]);
+}
+
+test('arrows: a video left in a fixed layer but not shown (visibility hidden) is not a player, and the arrows browse the page', () => {
+  const p = leftOverPlayer();
+  p.tiles[0].focus();
+  const ev = press(p, 'ArrowRight');
+  assert.ok(ev.prevented && ev.stopped, 'the arrows take the key, as on any page');
+  assert.equal(focused(p), 'T2');
+  assert.equal(p.posted.length, 0, 'and the launcher is asked for no mouse move');
+});
+
+test('arrows: the same video shown is the player, which keeps its keys', () => {
+  const p = leftOverPlayer({ visibility: 'visible' });
+  p.tiles[0].focus();
+  const ev = press(p, 'ArrowRight');
+  assert.equal(ev.prevented || ev.stopped, false);
+  assert.equal(focused(p), 'T1');
+});
+
+// Disney+'s new player (measured 2026-12-02 at 1280 x 720): the video is in dwp-player-everywhere, fixed, which cannot
+// take the focus, and the controls are in another fixed element beside it, disney-web-player-ui, each in a shadow
+// root of its own: a div (role button, tabindex 0, the label) round a button out of the tab order. A control Disney
+// has turned off is marked aria-disabled with tabindex -1; the layouts not in use measure nothing; the title at the
+// top is one such div round two buttons, Back and the title. Disney removes the controls from the layout when they
+// fade. The player picker looked for buttons inside the video's layer only, found none, and kept Up and Down from the
+// page (owner, 2026-12-02: the controls at the bottom cannot be reached). PlayerControls names the element.
+const DISNEY_UI = 'disney-web-player-ui';
+function disneyPlayer({ playerControls = DISNEY_UI } = {}) {
+  const body = new El('body');
+  const doc = { body, documentElement: new El('html'), activeElement: body, fullscreenElement: null, querySelectorAll: (s) => body.querySelectorAll(s),
+    elementFromPoint: () => body };
+  doc.documentElement.add(body);
+  const layer = new El('dwp-player-everywhere', {}, [0, 0, 1280, 720], { position: 'fixed' });
+  layer.add(new El('video', {}, [0, 0, 1280, 720]));
+  const ui = new El('disney-web-player-ui', {}, [0, 0, 1280, 720]);
+  const control = (tag, label, rect, { off = false } = {}) => {
+    const wrap = new El('div', { role: 'button', 'aria-label': label, tabindex: off ? -1 : 0, 'aria-disabled': String(off) }, rect, off ? { opacity: '0.4' } : {});
+    const host = new El(tag, {}, rect);
+    host.attachShadow().add(new El('info-tooltip', {}, rect).add(wrap.add(new El('button', { tabindex: -1 }, rect))));
+    ui.add(host);
+    return wrap;
+  };
+  // The title: one div round Back and the title.
+  const titleBox = new El('div', { role: 'button', tabindex: 0, 'aria-label': 'Title box' }, [36, 36, 1168, 58]);
+  const back = new El('button', { role: 'button', 'aria-label': 'BACK' }, [36, 36, 40, 40]);
+  const title = new El('button', { tabindex: -1, 'aria-label': 'Title' }, [100, 36, 620, 58]);
+  const titleHost = new El('title-bug', {}, [36, 36, 1168, 58]);
+  titleHost.attachShadow().add(titleBox.add(back, title));
+  ui.add(titleHost);
+  const timeline = new El('div', { role: 'slider', tabindex: 0, 'aria-label': 'Timeline' }, [36, 583, 1154, 24]);
+  const bar = new El('progress-bar', {}, [36, 583, 1154, 24]);
+  bar.attachShadow().add(timeline);
+  ui.add(bar);
+  // A layout not in use: the same controls, measuring nothing.
+  control('toggle-play-pause', 'Pause', [0, 0, 0, 0]);
+  const skipBack = control('quick-rewind', 'Skip back 10 seconds', [548, 644, 32, 32], { off: true });
+  const pause = control('toggle-play-pause', 'Pause', [616, 636, 48, 48]);
+  const skipAhead = control('quick-fast-forward', 'Skip ahead 10 seconds', [700, 644, 32, 32], { off: true });
+  const mute = control('toggle-mute-button', 'Mute', [1056, 644, 32, 32]);
+  const playNext = control('play-next', 'PLAY NEXT', [1108, 644, 32, 32]);
+  const settings = control('settings-modal-control', 'Settings', [1160, 644, 32, 32]);
+  const fullScreen = control('toggle-fullscreen', 'Full screen', [1212, 644, 32, 32]);
+  body.add(new El('div', {}, [0, 0, 1280, 720]).add(layer), new El('div', {}, [0, 0, 1280, 720], { position: 'fixed' }).add(ui));
+  const p = run(doc, '/en-gb/play/cd8f1a21', { layer, ui, titleBox, back, title, timeline, skipBack, pause, skipAhead, mute, playNext, settings, fullScreen },
+    [1280, 720], null, { playerControls });
+  p.fadeControls = () => { ui.style.display = 'none'; };
+  return p;
+}
+// The element with the focus, through shadow roots, by its label.
+const deepFocused = (p) => { let a = p.document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a === p.document.body ? 'body' : a.getAttribute('aria-label'); };
+const picked = (e) => e.hasAttribute('data-tv-pick');
+
+test('disney: in the new player Down picks Pause, though the buttons are outside the layer the video is in, in shadow roots', () => {
+  const p = disneyPlayer();
+  const ev = press(p, 'ArrowDown');
+  assert.ok(kept(ev));
+  assert.equal(deepFocused(p), 'Pause');
+  assert.ok(picked(p.pause), 'the div with the label, not the bare button inside it');
+  assert.match(p.pause.inline.outline || '', /3px solid #fff !important/, 'the mark is on the button itself: a page style does not reach into a shadow root');
+});
+
+test('disney: the arrows move along the buttons, past the ones Disney has turned off, and OK presses the one picked', () => {
+  const p = disneyPlayer();
+  press(p, 'ArrowDown');
+  assert.ok(kept(press(p, 'ArrowLeft')));
+  assert.equal(deepFocused(p), 'Pause', 'Skip back is off, and so is the button inside it');
+  for (const want of ['Mute', 'PLAY NEXT', 'Settings']) {
+    assert.ok(kept(press(p, 'ArrowRight')), want);
+    assert.equal(deepFocused(p), want);
+  }
+  assert.ok(picked(p.settings));
+  assert.equal(picked(p.pause), false);
+  assert.equal(p.pause.inline.outline, undefined, 'the mark left the button it was on');
+  assert.ok(kept(press(p, 'Enter')));
+  assert.equal(p.settings.clicks, 1);
+});
+
+test('disney: Up reaches the timeline and the top row, where the box round Back and the title is not a button', () => {
+  const p = disneyPlayer();
+  press(p, 'ArrowDown');
+  press(p, 'ArrowUp');
+  assert.equal(deepFocused(p), 'Timeline');
+  press(p, 'ArrowUp');
+  assert.equal(deepFocused(p), 'Title');
+  press(p, 'ArrowLeft');
+  assert.equal(deepFocused(p), 'BACK');
+});
+
+test('disney: Down past the bottom row goes back to watching, though the layer cannot take the focus: Left and Right seek again', () => {
+  const p = disneyPlayer();
+  press(p, 'ArrowDown');
+  assert.ok(kept(press(p, 'ArrowDown')));
+  assert.equal(deepFocused(p), 'body', 'no button keeps the focus');
+  assert.equal(picked(p.pause), false);
+  const ev = press(p, 'ArrowRight');
+  assert.equal(ev.prevented || ev.stopped, false, 'Right goes to Disney, which seeks');
+});
+
+test('disney: once the controls fade, Left, Right and OK are the player\'s again', () => {
+  const p = disneyPlayer();
+  press(p, 'ArrowDown');
+  p.fadeControls();
+  for (const key of ['ArrowLeft', 'ArrowRight', 'Enter']) assert.equal(press(p, key).prevented, false, key);
+  assert.equal(p.pause.clicks, undefined);
+});
+
+test('disney: without PlayerControls nothing outside the layer is picked, as before', () => {
+  const p = disneyPlayer({ playerControls: null });
+  assert.ok(kept(press(p, 'ArrowDown')));
+  assert.equal(deepFocused(p), 'body');
+  assert.equal(picked(p.pause), false);
+});
+
+// Plex's Playback Settings (measured 2026-12-02 at 1280 x 720; here on the fake page's 1920 x 1080): OK on the player's
+// Settings button opens a panel inside the player layer, well to the left of the button, and OK on its Subtitles row
+// opens the list of subtitles in a Menu-menuPortal element under the page's body, outside the layer, as buttons with
+// role menuitem in a box that scrolls. The focus drops to the body. The arrows then moved between the panel's rows
+// behind the list and never reached an entry (owner, 2026-12-02), and Up from Settings jumped over the panel to the
+// top row. Plex takes a mouse press on an entry (mousedown, mouseup, click), not a script's click() (measured).
+const PLEX_MENU = '[class*="Menu-menuPortal"]';
+function plexSettings({ playerControls = PLEX_MENU } = {}) {
+  const p = plexPage({ title: true, player: 'full', playerControls });
+  const settings = new El('button', { 'aria-label': 'Settings' }, [1700, 1017, 30, 30]);
+  const selectPlayer = new El('button', { 'aria-label': 'Select Player' }, [1750, 15, 48, 40]);
+  p.layer.add(settings, selectPlayer);
+  const quality = new El('button', { 'aria-label': 'Quality', 'aria-haspopup': 'true' }, [1000, 760, 127, 22]);
+  const subtitles = new El('button', { 'aria-label': 'Subtitles', 'aria-haspopup': 'true' }, [1000, 820, 45, 22]);
+  const autoPlay = new El('button', { 'aria-label': 'Auto Play' }, [1000, 880, 60, 22]);
+  p.openPanel = () => { p.layer.add(quality, subtitles, autoPlay); };
+  // The list: 14 entries of 51 px in a scroller 600 px high, so the last ones lie below its edge until scrolled to.
+  const portal = new El('div', { class: 'Menu-menuPortal-EGqW0f' }, [1000, 150, 180, 616]);
+  const scroller = new El('div', { class: 'Menu-menuScroller-XtY7Ni' }, [1000, 158, 165, 600], { overflowY: 'auto' });
+  const entries = ['None', 'English Forced', 'English', 'English SDH', 'Arabic', 'Czech', 'Danish', 'German', 'Greek', 'Spanish', 'Finnish', 'Filipino', 'French', 'Hebrew']
+    .map((n, i) => new El('button', { role: 'menuitem', 'aria-label': n }, [1000, 158 + i * 51, 165, 51]));
+  portal.add(scroller.add(...entries));
+  p.openMenu = () => { p.document.body.add(new El('div', {}, [0, 0, 0, 0]).add(portal)); p.document.activeElement = p.document.body; };
+  p.closeMenu = () => { portal.holder.remove(); };
+  Object.assign(p, { settings, selectPlayer, quality, subtitles, autoPlay, entries });
+  // OK on the panel's Subtitles row, the list opening a moment later.
+  p.openList = () => { p.openPanel(); subtitles.focus(); press(p, 'Enter'); p.openMenu(); p.runTimers(); };
+  return p;
+}
+const pick = (p) => { const m = [p.settings, p.selectPlayer, p.quality, p.subtitles, p.autoPlay, p.pause, p.close, ...p.entries].filter(picked); return m.map(e => e.getAttribute('aria-label')).join(','); };
+
+test('plex: OK on a setting that opens a list outside the player moves the pick into the list, on its first entry', () => {
+  const p = plexSettings();
+  p.openPanel();
+  p.subtitles.focus();
+  assert.ok(kept(press(p, 'Enter')));
+  assert.equal(p.subtitles.clicks, 1);
+  p.openMenu();
+  p.runTimers();
+  assert.equal(pick(p), 'None');
+  assert.equal(focused(p), 'None');
+});
+
+test('plex: with the list open the arrows move along its entries only, and the entry picked is scrolled into view', () => {
+  const p = plexSettings();
+  p.openList();
+  assert.ok(kept(press(p, 'ArrowDown')));
+  assert.equal(pick(p), 'English Forced');
+  assert.equal(p.entries[1].scrolled && p.entries[1].scrolled.block, 'nearest');
+  assert.ok(kept(press(p, 'ArrowLeft')), 'Left is not Plex\'s seek while the list is open');
+  assert.equal(pick(p), 'English Forced', 'and goes nowhere: the panel behind the list is not part of it');
+  press(p, 'ArrowUp');
+  assert.ok(kept(press(p, 'ArrowUp')));
+  assert.equal(pick(p), 'None', 'Up from the first entry stays on it, not back to watching');
+  for (let i = 0; i < 20; i++) assert.ok(kept(press(p, 'ArrowDown')));
+  assert.equal(pick(p), 'Hebrew', 'Down runs to the last entry, below the list\'s edge, and stays there');
+});
+
+test('plex: OK on an entry presses it as a mouse does, and once the list has closed the pick is back on the setting', () => {
+  const p = plexSettings();
+  p.openList();
+  press(p, 'ArrowDown');
+  assert.ok(kept(press(p, 'Enter')));
+  const got = (p.entries[1].events || []).map(e => e.split('@')[0]);
+  for (const t of ['mousedown', 'mouseup', 'click']) assert.ok(got.includes(t), t);
+  p.closeMenu();
+  p.runTimers();
+  assert.equal(pick(p), 'Subtitles');
+  assert.equal(focused(p), 'Subtitles');
+});
+
+test('plex: a list open with nothing picked: Down starts on its first entry, not the one nearest the bottom of the screen', () => {
+  const p = plexSettings();
+  p.openPanel();
+  p.openMenu();
+  assert.ok(kept(press(p, 'ArrowDown')));
+  assert.equal(pick(p), 'None');
+});
+
+test('plex: after OK on Settings, Up from it goes into the panel it opened, not over it to the top row', () => {
+  const p = plexSettings();
+  for (const key of ['ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowRight']) press(p, key);
+  assert.equal(pick(p), 'Settings');
+  press(p, 'Enter');
+  assert.equal(p.settings.clicks, 1);
+  p.openPanel();
+  p.runTimers();
+  assert.equal(pick(p), 'Settings', 'OK leaves the pick where it is');
+  press(p, 'ArrowUp');
+  assert.equal(pick(p), 'Auto Play', 'the panel\'s nearest row');
+  press(p, 'ArrowUp');
+  assert.equal(pick(p), 'Subtitles');
+});
+
+test('plex: Up from a button that opened nothing goes to the nearest button above, as before', () => {
+  const p = plexSettings();
+  p.openPanel();
+  p.settings.focus();
+  press(p, 'ArrowUp');
+  assert.equal(pick(p), 'Select Player');
+});
+
+test('plex: with PlayerControls and no list open, the player\'s buttons are picked as before', () => {
+  const p = plexSettings();
+  assert.ok(kept(press(p, 'ArrowDown')));
+  assert.equal(pick(p), 'Pause');
+});
+
+// Measured live in Disney+'s player (2026-12-02): OK pressed and let go at once on Settings opened its list and shut it
+// again, because the key-up still reached the page, where Disney's button acts on it too.
+const release = (p, key) => {
+  const ev = { key, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, prevented: false, stopped: false,
+    preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
+  for (const h of p.handlers) if (h.type === 'keyup') h.fn(ev);
+  return ev;
+};
+
+test('player: the key-up of a key the picker took is kept from the page too; any other key-up goes on', () => {
+  const p = playerPage();
+  p.showControls();
+  const left = release(p, 'ArrowLeft');
+  assert.equal(left.prevented || left.stopped, false, 'nothing picked: Left was the player\'s, and so is its key-up');
+  press(p, 'ArrowDown');
+  assert.ok(kept(release(p, 'ArrowDown')), 'the Down that picked Pause');
+  press(p, 'Enter');
+  assert.ok(kept(release(p, 'Enter')), 'the OK that pressed it');
+  const again = release(p, 'Enter');
+  assert.equal(again.prevented || again.stopped, false, 'only once per press');
+});
+
+// Disney+'s Settings (measured 2026-12-02): OK on Settings shows a list of entries (role menuitem) above it; OK on its
+// "Subtitles, Off" swaps that list for the subtitles, buttons with role radio, the chosen one aria-checked, under a
+// header with Back and Close. Disney takes a mouse press on an entry.
+function disneyLists() {
+  const p = disneyPlayer();
+  const part = (tag, attrs, rect) => { const e = new El(tag, attrs, rect), host = new El('settings-part', {}, rect, { display: 'none' }); host.attachShadow().add(e); p.ui.add(host); return e; };
+  const menu = ['Subtitles, Off', 'Audio Options, English', 'Subtitle styling'].map((n, i) => part('button', { role: 'menuitem', 'aria-label': n }, [848, 391 + i * 64, 338, 56]));
+  const header = [part('div', { role: 'button', tabindex: 0, 'aria-label': 'Back to Settings' }, [848, 228, 40, 40]), part('div', { role: 'button', tabindex: 0, 'aria-label': 'Close' }, [1161, 228, 40, 40])];
+  const radios = ['Off', 'Dansk', 'English [CC]', 'Deutsch'].map((n, i) => part('button', { role: 'radio', 'aria-label': n, 'aria-checked': String(n === 'English [CC]') }, [848, 275 + i * 66, 349, 56]));
+  const show = (list, on) => { for (const e of list) e.holder.host.style.display = on ? 'block' : 'none'; };
+  p.showMenu = () => { show(menu, true); };
+  p.showSubtitles = () => { show(menu, false); show(header.concat(radios), true); };
+  return Object.assign(p, { menu, header, radios });
+}
+
+test('disney: OK on an entry that swaps its list for another moves the pick into the new list, on the entry chosen there', () => {
+  const p = disneyLists();
+  for (const key of ['ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowRight']) press(p, key);
+  assert.equal(deepFocused(p), 'Settings');
+  press(p, 'Enter');
+  p.showMenu();
+  p.runTimers();
+  press(p, 'ArrowUp');
+  press(p, 'ArrowUp');
+  press(p, 'ArrowUp');
+  assert.equal(deepFocused(p), 'Subtitles, Off');
+  assert.ok(kept(press(p, 'Enter')));
+  assert.ok((p.menu[0].events || []).some(e => e.startsWith('mousedown@')), 'pressed as a mouse does');
+  p.showSubtitles();
+  p.runTimers();
+  assert.equal(deepFocused(p), 'English [CC]', 'the one marked as chosen, not the first');
+  assert.ok(picked(p.radios[2]));
+  press(p, 'ArrowUp');
+  assert.equal(deepFocused(p), 'Dansk');
+  assert.ok(kept(press(p, 'Enter')));
+  assert.ok((p.radios[1].events || []).some(e => e.startsWith('mousedown@')));
 });

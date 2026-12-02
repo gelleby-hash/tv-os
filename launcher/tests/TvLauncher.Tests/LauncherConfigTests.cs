@@ -979,6 +979,27 @@ public sealed class LauncherConfigTests : IDisposable
     }
 
     [Fact]
+    public void PlayerControls_MissingOrBlankIsNull_ASelectorIsReadTrimmed()
+    {
+        Assert.Null(LauncherConfig.Load(Write(OneApp(GoodFields))).Apps.Single().Default.PlayerControls);
+        Assert.Null(LauncherConfig.Load(Write(OneApp(GoodFields + ", \"PlayerControls\": \"  \""))).Apps.Single().Default.PlayerControls);
+        Assert.Equal("disney-web-player-ui",
+            LauncherConfig.Load(Write(OneApp(GoodFields + ", \"PlayerControls\": \" disney-web-player-ui \""))).Apps.Single().Default.PlayerControls);
+    }
+
+    [Fact]
+    public void Load_ShippedDefault_DisneyAndPlexNameTheirPlayerButtonsOutsideTheLayer_NoOtherAppDoes()
+    {
+        // Disney+'s new player keeps its controls in an element beside the one the video is in, and Plex draws the list
+        // a setting opens (its subtitles) under the page's body: the remote reached neither (owner, 2026-12-02).
+        var apps = LauncherConfig.Load(RepoConfigPath).Apps;
+        Assert.Equal("disney-web-player-ui", apps.Single(a => a.Id == "disney").Default.PlayerControls);
+        Assert.Equal("[class*=\"Menu-menuPortal\"]", apps.Single(a => a.Id == "plex").Default.PlayerControls);
+        foreach (var other in apps.Where(a => a.Id != "disney" && a.Id != "plex").SelectMany(a => a.Versions))
+            Assert.Null(other.PlayerControls);
+    }
+
+    [Fact]
     public void Load_ShippedDefault_PrimeFocusesItsResumeButtonAfterThePlayer_NoOtherAppDoes()
     {
         // Back from Prime's player left the focus on the page's body (2026-11-21); the owner wants it on Resume, the

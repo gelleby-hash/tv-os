@@ -100,6 +100,17 @@ public sealed class PageScriptsTests
     }
 
     [Fact]
+    public void ArrowNav_PlayerControls_GoesInAsAJsonString_OrNull()
+    {
+        // arrownav.test.cjs runs what the script does with it.
+        var none = PageScripts.ArrowNav(null);
+        Assert.Contains("const PLAYER_CONTROLS = null;", none);
+        Assert.DoesNotContain("__PLAYER_CONTROLS__", none);
+        var script = PageScripts.ArrowNav(null, null, null, null, "[class*=\"M\"] </script>");
+        Assert.Contains("const PLAYER_CONTROLS = \"[class*=\\u0022M\\u0022] \\u003C/script\\u003E\";", script);
+    }
+
+    [Fact]
     public void PlayerScripts_OnlyMeasureTheVideo_AndTheLabelIsAJsonString()
     {
         var press = PageScripts.PressPlayerButton("Next \"Episode\" </script>");
