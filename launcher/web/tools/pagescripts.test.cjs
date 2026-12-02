@@ -292,13 +292,13 @@ const playerScript = (name, label, named = null) => {
   return m[1].replace('__LAYER__', layer[1].replace('__PLAYER_LAYER__', JSON.stringify(named))).replace('__LABEL__', JSON.stringify(label));
 };
 
-function fakeLayerPage({ fixed = true, size = [1920, 1080], controls = [], layerClass = '' } = {}) {
+function fakeLayerPage({ fixed = true, size = [1920, 1080], controls = [], layerClass = '', visibility = 'visible' } = {}) {
   const el = (tag, style = {}, rect = [0, 0, 0, 0]) => ({ tagName: tag, style: Object.assign({ position: 'static' }, style), parentElement: null, events: [],
     getBoundingClientRect: () => ({ width: rect[2], height: rect[3] }), dispatchEvent(e) { this.events.push(e.type); return true; } });
   const body = el('BODY');
   const layer = el('DIV', { position: fixed ? 'fixed' : 'static' });
   layer.parentElement = body;
-  const video = el('VIDEO', {}, [0, 0, ...size]);
+  const video = el('VIDEO', { visibility }, [0, 0, ...size]);
   video.parentElement = layer;
   layer.className = layerClass;
   // Only the selector the tests use: [class*="part"].
@@ -324,6 +324,15 @@ test('in player: a video filling the screen in a fixed layer is a player; a big 
   assert.equal(fakeLayerPage().run(playerScript('InPlayerScript')), true);
   assert.equal(fakeLayerPage({ fixed: false }).run(playerScript('InPlayerScript')), false);
   assert.equal(fakeLayerPage({ size: [1280, 720] }).run(playerScript('InPlayerScript')), false);
+});
+
+// Disney+'s new player leaves its video in every page after Back, fixed and filling the mini PC's window, with
+// visibility hidden (2026-12-02): as in the arrows' script, that is no player.
+test('in player: a video that is not shown (visibility hidden) is no player, and no button is pressed', () => {
+  assert.equal(fakeLayerPage({ visibility: 'hidden' }).run(playerScript('InPlayerScript')), false);
+  const p = fakeLayerPage({ visibility: 'hidden', controls: ['Close Player'] });
+  assert.equal(p.run(playerScript('PlayerButtonScript', 'Close Player')), false);
+  assert.equal(p.timers.length, 0);
 });
 
 test('player button: brings the controls with a pointer move, then presses the button with that label', () => {

@@ -47,7 +47,8 @@ public sealed record AppEntry(
     string? FocusFirst = null,
     string? PlayerExpand = null,
     string? PlayerBack = null,
-    string? PlayerControls = null);
+    string? PlayerControls = null,
+    string? BackEscape = null);
 
 /// <summary>An app the family picks on the home row, with one or more versions; the first is the default.</summary>
 public sealed record AppDefinition(string Id, string Name, string? Icon, IReadOnlyList<AppEntry> Versions)
@@ -314,7 +315,8 @@ public sealed class LauncherConfig
             string.IsNullOrWhiteSpace(a.FocusFirst) ? null : a.FocusFirst.Trim(),
             string.IsNullOrWhiteSpace(a.PlayerExpand) ? null : a.PlayerExpand.Trim(),
             string.IsNullOrWhiteSpace(a.PlayerBack) ? null : a.PlayerBack.Trim(),
-            string.IsNullOrWhiteSpace(a.PlayerControls) ? null : a.PlayerControls.Trim());
+            string.IsNullOrWhiteSpace(a.PlayerControls) ? null : a.PlayerControls.Trim(),
+            string.IsNullOrWhiteSpace(a.BackEscape) ? null : a.BackEscape.Trim());
     }
 
     // Missing means no configured place: the viewer's choice or Windows location decides (LocationResolver).
@@ -483,6 +485,9 @@ public sealed class LauncherConfig
         // controls beside the element the video is in, and Plex draws the list a setting opens under the page's body:
         // the remote reached neither, 2026-12-02).
         public string? PlayerControls { get; set; }
+        // A CSS selector: while the page shows what it matches, Back presses Escape and does nothing else (Plex's open
+        // list in its player, which Escape closes; Back closed the whole player with the list open, 2026-12-02).
+        public string? BackEscape { get; set; }
         // The versions of this app, each read with the rules of an app's own fields (a Url and the rest).
         public List<RawApp?>? Versions { get; set; }
 

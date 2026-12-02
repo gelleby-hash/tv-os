@@ -2118,3 +2118,49 @@ test('disney: OK on an entry that swaps its list for another moves the pick into
   assert.ok(kept(press(p, 'Enter')));
   assert.ok((p.radios[1].events || []).some(e => e.startsWith('mousedown@')));
 });
+
+// Plex does not remove its control bar when it fades: it slides it below the screen's edge, where its buttons still
+// measure (seen live 2026-12-02: the bar at y 757 in a window 720 high). A button picked before that still counted as
+// picked, so the next arrow moved an unseen pick and OK would have pressed an unseen button.
+test('plex: once the control bar has slid off the screen, the button picked on it no longer holds the arrows or OK', () => {
+  const p = plexPage({ title: true, player: 'full' });
+  press(p, 'ArrowDown');
+  assert.ok(picked(p.pause));
+  for (const b of [p.back10, p.pause, p.fwd30, p.close]) b.rect[1] = 1117;
+  for (const key of ['ArrowLeft', 'ArrowRight', 'Enter']) {
+    const ev = press(p, key);
+    assert.equal(ev.prevented || ev.stopped, false, key + ' goes to Plex');
+  }
+  assert.equal(p.pause.clicks, undefined);
+  assert.equal(picked(p.back10) || picked(p.fwd30), false, 'the pick did not move along the unseen bar');
+  for (const b of [p.back10, p.pause, p.fwd30, p.close]) b.rect[1] = 1017;
+  assert.ok(kept(press(p, 'ArrowDown')), 'with the bar back, Down picks again');
+  assert.ok(picked(p.pause));
+});
+
+// Back with a list open is the launcher's Escape (BackEscape), which closes the list (measured in Plex, 2026-12-02).
+test('plex: Escape that closes the list gives the pick back to the setting that opened it', () => {
+  const p = plexSettings();
+  p.openList();
+  press(p, 'ArrowDown');
+  assert.equal(pick(p), 'English Forced');
+  const ev = press(p, 'Escape');
+  assert.equal(ev.prevented || ev.stopped, false, 'Escape goes on to Plex, which closes the list');
+  p.closeMenu();
+  p.runTimers();
+  assert.equal(pick(p), 'Subtitles');
+  assert.equal(focused(p), 'Subtitles');
+});
+
+test('plex: Escape with no list open, or a list that stays open, moves no pick', () => {
+  const p = plexSettings();
+  press(p, 'ArrowDown');
+  press(p, 'Escape');
+  p.runTimers();
+  assert.equal(pick(p), 'Pause');
+  const q = plexSettings();
+  q.openList();
+  press(q, 'Escape');
+  q.runTimers();
+  assert.equal(pick(q), 'None', 'the list is still there, and so is the pick in it');
+});

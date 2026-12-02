@@ -36,13 +36,15 @@ internal static class PageScripts
 
     // The player layer, as ArrowNav finds it: a video filling the screen inside a layer fixed over the page, a player
     // that keeps the page's address (Prime Video, 2026-11-14), or inside the layer the app's PlayerLayer names (Plex's
-    // is not fixed, 2026-11-29). Null when there is none.
+    // is not fixed, 2026-11-29). A video that is not shown is none (Disney+'s, left in the page after Back,
+    // 2026-12-02). Null when there is none.
     private const string PlayerLayerScript = """
         const named = __PLAYER_LAYER__;
         const layer = (() => {
           for (const v of document.querySelectorAll('video')) {
             const r = v.getBoundingClientRect();
             if (r.width < innerWidth * 0.9 || r.height < innerHeight * 0.9) continue;
+            if (getComputedStyle(v).visibility === 'hidden') continue;
             if (named) { const n = v.closest(named); if (n) return n; }
             for (let p = v; p; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return p;
           }
@@ -782,6 +784,19 @@ internal static class PageScripts
             }, waits[0]);
             later([150, 250, 400]);
           };
+          // Escape (the remote's Back, where the launcher sends it) that closes a list the pick was in: a moment later
+          // the pick is back on the button that opened it, as after OK on an entry. Not while the list is still there.
+          const backToOpener = (layer) => {
+            if (!opener) return;
+            setTimeout(() => {
+              try {
+                const now = controls(layer), to = opener;
+                if (!to || !now.some(i => i.e === to && onScreen(i.r)) || (marked && now.some(i => i.e === marked))) return;
+                opener = null;
+                pickOn(to, layer);
+              } catch (e) { console.warn('tv player buttons', e); }
+            }, 250);
+          };
           const pickKey = (layer, ev) => {
             const d = DIRS[ev.key];
             if ((!d && ev.key !== 'Enter') || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return false;
@@ -790,8 +805,16 @@ internal static class PageScripts
             // started from Pause again. Once the controls fade the marked button is no longer one of them. With none
             // marked, a player button with the focus counts, as before (Prime).
             const buttons = controls(layer);
-            const own = (e) => e && e !== layer && buttons.some(i => i.e === e);
-            const cur = marked && marked.isConnected && own(marked) ? marked : own(deep()) ? deep() : null;
+            // On the screen: Plex slides its control bar below the screen's edge when it fades, where its buttons
+            // still measure, and a button picked before that held the arrows and OK unseen (2026-12-02).
+            const there = (e) => e && e !== layer && buttons.some(i => i.e === e);
+            const own = (e) => e && e !== layer && buttons.some(i => i.e === e && onScreen(i.r));
+            // Back to watching: the focus on the layer, or off the button when the layer cannot take it (Disney+'s).
+            const watch = (held) => { layer.focus({ preventScroll: true }); const on = deep(); if (held(on)) on.blur(); mark(null); };
+            // The marked button has gone, faded or left the screen: the pick is over, so it is not there again,
+            // unasked, when the controls come back.
+            if (marked && !(marked.isConnected && own(marked))) { if (there(deep()) && !own(deep())) watch(there); else mark(null); }
+            const cur = marked ? marked : own(deep()) ? deep() : null;
             const picked = !!cur;
             if (!picked && (!d || d[1] === 0)) return false;
             ev.preventDefault();
@@ -808,12 +831,7 @@ internal static class PageScripts
               if (to) pickOn(to, layer);
               // Past the top or bottom row: back to watching. Not out of a list, which stays open. A layer that
               // cannot take the focus (Disney+'s) leaves it on the button, which then gives it up.
-              else if (d[1] !== 0 && !entry(cur)) {
-                layer.focus({ preventScroll: true });
-                const on = deep();
-                if (own(on)) on.blur();
-                mark(null);
-              }
+              else if (d[1] !== 0 && !entry(cur)) watch(own);
               return true;
             }
             // The controls come a moment after the launcher's mouse move, so a press with none yet tries again.
@@ -978,7 +996,7 @@ internal static class PageScripts
               try { keysMode(false); } catch (e) { console.warn('tv pointer', e); }
               nudge();
               try { if (layer) wake(); } catch (e) { console.warn('tv player wake', e); }
-              if (layer && ev.key === 'Escape') afterPlayer(layer);
+              if (layer && ev.key === 'Escape') { afterPlayer(layer); backToOpener(layer); }
               try { if (layer && pickKey(layer, ev)) { taken = ev.key; return; } } catch (e) { console.warn('tv player buttons', e); }
               try { if (layer) intoPlayer(layer, ev); } catch (e) { console.warn('tv player focus', e); }
               return;

@@ -116,7 +116,8 @@ public sealed class AppSwitcher(
     /// Back itself, however far back it is: only Home, or the page asking to close, leaves it. An app with a
     /// <c>BackPage</c> (Netflix's "Who's watching?", owner 2026-11-21) opens it once no history is left, and leaves
     /// while it shows (<c>BackPageMark</c>). In an app with <c>PlayerBack</c>, Back with its player open presses that
-    /// player button (Plex's Close Player). Nothing on the home screen.
+    /// player button (Plex's Close Player); while what <c>BackEscape</c> names shows (Plex's open list), Back presses
+    /// Escape instead. Nothing on the home screen.
     /// </summary>
     public async Task BackAsync()
     {
@@ -130,6 +131,8 @@ public sealed class AppSwitcher(
             if (entry.Back == BackMode.Page)
                 await PressEscapeAsync(view);
             else if (entry.PlayerEscape && await InPlayerAsync(view))
+                await PressEscapeAsync(view);
+            else if (entry.BackEscape is { } open && await ShowsAsync(view, open))
                 await PressEscapeAsync(view);
             else if (entry.PlayerBack is { } close && await PressPlayerButtonAsync(view, close))
             {

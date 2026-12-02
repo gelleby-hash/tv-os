@@ -988,6 +988,20 @@ public sealed class LauncherConfigTests : IDisposable
     }
 
     [Fact]
+    public void BackEscape_MissingOrBlankIsNull_ASelectorIsReadTrimmed_AndOnlyPlexHasOne()
+    {
+        Assert.Null(LauncherConfig.Load(Write(OneApp(GoodFields))).Apps.Single().Default.BackEscape);
+        Assert.Null(LauncherConfig.Load(Write(OneApp(GoodFields + ", \"BackEscape\": \"  \""))).Apps.Single().Default.BackEscape);
+        Assert.Equal("[class*=\"M\"]",
+            LauncherConfig.Load(Write(OneApp(GoodFields + ", \"BackEscape\": \" [class*=\\\"M\\\"] \""))).Apps.Single().Default.BackEscape);
+        // Plex's open list: Back closed the whole player with the list still open (2026-12-02).
+        var apps = LauncherConfig.Load(RepoConfigPath).Apps;
+        Assert.Equal("[class*=\"Menu-menuPortal\"]", apps.Single(a => a.Id == "plex").Default.BackEscape);
+        foreach (var other in apps.Where(a => a.Id != "plex").SelectMany(a => a.Versions))
+            Assert.Null(other.BackEscape);
+    }
+
+    [Fact]
     public void Load_ShippedDefault_DisneyAndPlexNameTheirPlayerButtonsOutsideTheLayer_NoOtherAppDoes()
     {
         // Disney+'s new player keeps its controls in an element beside the one the video is in, and Plex draws the list

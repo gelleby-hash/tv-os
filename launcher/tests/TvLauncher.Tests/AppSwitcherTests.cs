@@ -714,7 +714,24 @@ public sealed class AppSwitcherTests
 
         await sw.BackAsync();
 
-        Assert.Equal(["plex.playerButton Close Player"], _calls);
+        Assert.Equal(["plex.shows [class*=\"Menu-menuPortal\"]", "plex.playerButton Close Player"], _calls);
+    }
+
+    // With a list open in Plex's player (its subtitles), Back closed the whole player (2026-12-02). Escape closes the
+    // list (measured), and BackEscape names what shows while one is open.
+    [Fact]
+    public async Task Back_WithPlexsListOpen_PressesEscape_NotClosePlayer()
+    {
+        var sw = Switcher();
+        await sw.OpenAsync("plex");
+        View("plex").CanGoBack = true;
+        View("plex").InPlayer = true;
+        View("plex").Shows = true;
+        _calls.Clear();
+
+        await sw.BackAsync();
+
+        Assert.Equal(["plex.shows [class*=\"Menu-menuPortal\"]", "plex.key Escape"], _calls);
     }
 
     [Fact]
@@ -727,7 +744,7 @@ public sealed class AppSwitcherTests
 
         await sw.BackAsync();
 
-        Assert.Equal(["plex.playerButton Close Player", "plex.goBack"], _calls);
+        Assert.Equal(["plex.shows [class*=\"Menu-menuPortal\"]", "plex.playerButton Close Player", "plex.goBack"], _calls);
     }
 
     // The remote's next key in Prime's player: its own Next Episode button (owner, 2026-11-15).

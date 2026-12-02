@@ -92,6 +92,7 @@
       "PlayerExpand": "[data-testid=\"expandPlayerButton\"]",
       "PlayerBack": "Close Player",
       "PlayerControls": "[class*=\"Menu-menuPortal\"]",
+      "BackEscape": "[class*=\"Menu-menuPortal\"]",
       "HideElements": "[class*=\"Player-fullPlayerContainer\"] > [class*=\"AudioVideoFullPlayer-overlayButton\"]",
       "Icon": "icons/plex.svg"
     }
