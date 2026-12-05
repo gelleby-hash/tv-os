@@ -149,6 +149,7 @@ All settings are in `launcher.json`, except the order, visibility and version of
 | `AirMouseDevice` | Part of the raw input name of the remote's dongle (the Rii i25's is `VID_1997&PID_2433`), with `ParkPointer`: its air mouse is held on the spot and its clicks count as OK and Back |
 | `PointerKeyVk` | The key that frees the held pointer and holds it again (170 by default, the Rii's Search) |
 | `FrontAtStart` | On by default: after it starts, the launcher keeps asking for the front until it has held it, for a boot where Windows refuses the first request. Set it to false on a PC someone works at, so the launcher asks once |
+| `KeepFront` | When true, the launcher asks for the front back, for as long as it runs, once another window has had it for 3 seconds. Not while the launcher is hidden or minimised (its Windows desktop button), and not over Windows' permission prompt or lock screen. Off by default: meant for a box that only runs the launcher, not a PC someone works at |
 | `RequireHdr` | When true, the app tiles wait until Windows HDR is on |
 | `Location` | The weather's place, optional (the repository's `launcher.json` has none). A choice made on screen (a place, Windows location, or no weather) wins over it, and it wins over Windows location |
 | `Unit`, `Clock` | The display formats |

@@ -92,6 +92,14 @@ public sealed class LauncherConfigTests : IDisposable
     }
 
     [Fact]
+    public void KeepFront_IsOffUnlessSet()
+    {
+        // Off: a PC someone works at keeps the window they move to. On for the box, where nothing else should be in front.
+        Assert.False(LauncherConfig.Load(Write(ConfigJson())).KeepFront);
+        Assert.True(LauncherConfig.Load(Write(ConfigJson().Replace("\"HomeKeyVk\": 172,", "\"HomeKeyVk\": 172, \"KeepFront\": true,"))).KeepFront);
+    }
+
+    [Fact]
     public void Load_ParkPointer_IsRead()
     {
         var cfg = LauncherConfig.Load(Write(ConfigJson().Replace("\"HomeKeyVk\": 172,", "\"HomeKeyVk\": 172, \"ParkPointer\": true,")));

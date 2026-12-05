@@ -4,6 +4,14 @@ namespace TvLauncher.Tests;
 
 public sealed class Win32WindowSystemTests
 {
+    // The tests run on the ordinary desktop. Windows' permission prompt and lock screen are on desktops of their own,
+    // which cannot be made to appear here.
+    [Fact]
+    public void OnInputDesktop_IsTrueOnTheOrdinaryDesktop()
+    {
+        Assert.True(new Win32WindowSystem().OnInputDesktop());
+    }
+
     [Fact]
     public void ActivateProblem_BothCallsWork_NothingToLog()
     {

@@ -137,6 +137,11 @@ public sealed class LauncherConfig
     /// </summary>
     public bool FrontAtStart { get; }
     /// <summary>
+    /// Whether the launcher, for as long as it runs, asks for the front back once another window has had it for a few
+    /// seconds (<c>FrontKeeper</c> in Apps): the mini PC, where nothing else should be in front.
+    /// </summary>
+    public bool KeepFront { get; }
+    /// <summary>
     /// Part of the raw input name of the remote's dongle (the Rii i25's is <c>VID_1997&amp;PID_2433</c>), whose air
     /// mouse is kept on the parked spot and whose clicks count as OK and Back; null for none. Only with <see cref="ParkPointer"/>.
     /// </summary>
@@ -167,6 +172,7 @@ public sealed class LauncherConfig
         AllowClose = raw.AllowClose;
         ParkPointer = raw.ParkPointer;
         FrontAtStart = raw.FrontAtStart;
+        KeepFront = raw.KeepFront;
         AirMouseDevice = string.IsNullOrWhiteSpace(raw.AirMouseDevice) ? null : raw.AirMouseDevice.Trim();
         PointerKeyVk = raw.PointerKeyVk;
         SpotlightFolders = raw.SpotlightFolders!.Select(f => Environment.ExpandEnvironmentVariables(f!)).ToList();
@@ -417,6 +423,8 @@ public sealed class LauncherConfig
         // 2026-11-07). On a PC someone works at it took the keyboard back from Chrome for up to a minute (owner,
         // 2026-11-21), so the dev PC turns it off.
         public bool FrontAtStart { get; set; } = true;
+        // Off unless set: it takes the front back from any other window, which a PC someone works at does not want.
+        public bool KeepFront { get; set; }
         public string? AirMouseDevice { get; set; }
         // VK_BROWSER_SEARCH: what the Rii i25's Search key sends (measured 2026-10-26 and 2026-11-15).
         public int PointerKeyVk { get; set; } = 170;

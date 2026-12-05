@@ -66,6 +66,7 @@ public partial class MainWindow : Window
     private IKeyPresser? _presser;
     private DispatcherTimer? _photoTimer;
     private DispatcherTimer? _focusTimer;
+    private DispatcherTimer? _keepTimer;
     private ForegroundProbe? _probe;
     private VerboseLog? _verbose;
     private int? _chromiumLevel; // Chromium's log level for new views, set at the start (MoveLastChromiumLogs)
@@ -123,6 +124,7 @@ public partial class MainWindow : Window
                 StartVerboseScreen();
                 WatchTheFront();
                 KeepAskingForFront();
+                KeepTheFront();
                 await StartAsync();
                 _park?.Park();
             };
@@ -650,6 +652,43 @@ public partial class MainWindow : Window
         }
     }
 
+    // With KeepFront (the box): for as long as the launcher runs, asks for the front back once another window has had
+    // it for FrontKeeper.LostFor. Not while the launcher has stepped aside (hidden by the desktop button or Windows'
+    // location settings, or minimised), and not while Windows shows its permission prompt or lock screen.
+    private void KeepTheFront()
+    {
+        if (!_config.KeepFront)
+            return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        var keeper = new FrontKeeper();
+        var eagerAsks = (int)(FrontKeeper.EagerFor / FrontKeeper.CheckEvery);
+        string? lastProblem = null;
+        _keepTimer = new DispatcherTimer { Interval = FrontKeeper.CheckEvery };
+        _keepTimer.Tick += (_, _) =>
+        {
+            var shown = IsVisible && WindowState != WindowState.Minimized;
+            switch (keeper.Next(_windows.InFront(hwnd), shown, _windows.OnInputDesktop()))
+            {
+                case KeepStep.Ask:
+                    if (keeper.Asks == 1)
+                        Log($"front: lost for {FrontKeeper.LostFor.TotalSeconds:0} s, asking for it back; {_windows.Keyboard(hwnd)}");
+                    lastProblem = _windows.TryActivate(hwnd);
+                    if (keeper.Asks == eagerAsks)
+                        Log($"front: still lost after {keeper.Asks} ask(s), now asking every {FrontKeeper.SlowEvery.TotalSeconds:0} s; {_windows.Keyboard(hwnd)}; last: {lastProblem ?? "no refusal"}");
+                    break;
+                case KeepStep.Back:
+                    Log($"front: back after {keeper.LostTime.TotalSeconds:0.0} s, {keeper.Asks} ask(s)");
+                    // The keyboard goes where Home would put it: the app in front, else the home page.
+                    if (_switcher?.CurrentAppId is null)
+                        _webView?.Focus();
+                    else
+                        _switcher.RestoreFocus();
+                    break;
+            }
+        };
+        _keepTimer.Start();
+    }
+
     // Only while this window is the active one: it never takes the keyboard from another program.
     private void CheckFocus()
     {
@@ -967,6 +1006,7 @@ public partial class MainWindow : Window
         _timing.Mark("stop");
         _photoTimer?.Stop();
         _focusTimer?.Stop();
+        _keepTimer?.Stop();
         _cleanupTimer?.Stop();
         _keyFlushTimer?.Stop();
         _mouseWatch?.Dispose();

@@ -38,6 +38,34 @@ public sealed class Win32WindowSystem
     /// <summary>True when the window is the one Windows has in the foreground.</summary>
     public bool InFront(IntPtr hwnd) => NativeMethods.GetForegroundWindow() == hwnd;
 
+    /// <summary>
+    /// True when the desktop taking input is the one this thread runs on. Windows' permission prompt (UAC) and its
+    /// lock screen are on desktops of their own, which this program cannot open: false then, and whenever it cannot tell.
+    /// </summary>
+    public bool OnInputDesktop()
+    {
+        var input = NativeMethods.OpenInputDesktop(0, false, NativeMethods.DESKTOP_READOBJECTS);
+        if (input == IntPtr.Zero)
+            return false;
+        try
+        {
+            return DesktopName(input) is { } name
+                && name == DesktopName(NativeMethods.GetThreadDesktop(NativeMethods.GetCurrentThreadId()));
+        }
+        finally
+        {
+            NativeMethods.CloseDesktop(input);
+        }
+    }
+
+    private static string? DesktopName(IntPtr desktop)
+    {
+        var name = new System.Text.StringBuilder(256);
+        return NativeMethods.GetUserObjectInformation(desktop, NativeMethods.UOI_NAME, name, name.Capacity * sizeof(char), out _)
+            ? name.ToString()
+            : null;
+    }
+
     /// <summary>For the log: which window is in front and which window of its thread has the keyboard.</summary>
     public string Keyboard(IntPtr ours)
     {
@@ -108,6 +136,25 @@ public sealed class Win32WindowSystem
         public const uint INPUT_MOUSE = 0;
         public const int GWL_EXSTYLE = -20;
         public const long WS_EX_TOPMOST = 0x00000008;
+        public const uint DESKTOP_READOBJECTS = 0x0001;
+        public const int UOI_NAME = 2;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr OpenInputDesktop(uint flags, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint access);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool CloseDesktop(IntPtr desktop);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetThreadDesktop(uint threadId);
+
+        [DllImport("kernel32.dll")]
+        public static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll", EntryPoint = "GetUserObjectInformationW", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetUserObjectInformation(IntPtr handle, int index, System.Text.StringBuilder info, int length, out int needed);
 
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
