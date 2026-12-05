@@ -25,15 +25,19 @@ internal sealed class PageReport
 
     private readonly ViewVerbose? _verbose;
     private readonly Func<DateTime> _now;
+    private readonly Func<string>? _sound;
     private readonly object _gate = new();
     private string? _lastTick;
     private DateTime? _lastPlayingTick;
     private bool _askedHardwareDrm;
 
-    public PageReport(ViewVerbose? verbose, Func<DateTime>? now = null)
+    /// <param name="sound">Reads the playback device's sound level for each tick (the launcher passes
+    /// SoundMeter.Read); asked only while video lines are logged.</param>
+    public PageReport(ViewVerbose? verbose, Func<DateTime>? now = null, Func<string>? sound = null)
     {
         _verbose = verbose;
         _now = now ?? (() => DateTime.UtcNow);
+        _sound = sound;
     }
 
     /// <summary>True once the page asked for PlayReady SL3000 or a Widevine robustness of HW_SECURE_*.</summary>
@@ -117,6 +121,10 @@ internal sealed class PageReport
         var paused = Flag(m, "paused");
         var text = $"tick #{Num(m, "index")} at {Num(m, "time")} s, paused {paused}, ready {Num(m, "ready")}, " +
                    $"{Num(m, "w")}x{Num(m, "h")}, shown {Num(m, "shown")}, dropped {Num(m, "dropped")}, rate {Num(m, "rate")}, focus {Flag(m, "focus")}";
+        // A video that says it plays while its clock stands still and the sound level stays at 0 points at Windows'
+        // sound output rather than the page.
+        if (_sound is not null && _verbose is { WantsVideo: true })
+            text += ", sound " + _sound();
         lock (_gate)
         {
             _lastTick = text;

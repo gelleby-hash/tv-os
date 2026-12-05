@@ -47,7 +47,7 @@ public sealed class WebAppView : IAppView
     private WebAppView(AppEntry entry, Panel host, Action<string> log, ViewVerbose? verbose, bool report)
     {
         _verbose = verbose;
-        _report = report ? new PageReport(verbose) : null;
+        _report = report ? new PageReport(verbose, sound: Diagnostics.SoundMeter.Read) : null;
         _entry = entry;
         _host = host;
         _log = log;

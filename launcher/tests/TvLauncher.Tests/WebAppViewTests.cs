@@ -195,6 +195,26 @@ public sealed class WebAppViewTests
     }
 
     [Fact]
+    public void A_tick_carries_the_sound_level_only_while_video_lines_are_on()
+    {
+        var reads = 0;
+        string Sound() { reads++; return "0.25"; }
+        const string fields = ",\"index\":0,\"time\":5.5,\"paused\":false,\"ready\":4,\"w\":1920,\"h\":1080,\"shown\":300,\"dropped\":2,\"rate\":1,\"focus\":true";
+
+        var lines = new List<string>();
+        var report = new PageReport(ViewVerbose.Create(lines.Add, pages: false, messages: false, video: true), sound: Sound);
+        report.Handle(Msg("videoTick", fields));
+        const string tick = "tick #0 at 5.5 s, paused false, ready 4, 1920x1080, shown 300, dropped 2, rate 1, focus true, sound 0.25";
+        Assert.Equal(["video " + tick], lines);
+        Assert.Equal(tick, report.LastVideoTick);
+        Assert.Equal(1, reads);
+
+        var quiet = new PageReport(ViewVerbose.Create(lines.Add, pages: true, messages: false), sound: Sound);
+        quiet.Handle(Msg("videoTick", fields));
+        Assert.Equal(1, reads);
+    }
+
+    [Fact]
     public void A_report_that_cannot_be_read_never_throws_and_other_messages_are_not_taken()
     {
         var report = new PageReport(null);
