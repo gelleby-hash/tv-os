@@ -12,6 +12,8 @@ namespace TvLauncher.Apps;
 /// <param name="log">Receives the pause outcomes and failures so the host can write them to its log; may be called from a thread-pool thread.</param>
 /// <param name="pauseTimeout">How long to wait for the app being left to pause (default <see cref="DefaultPauseTimeout"/>).</param>
 /// <param name="chosen">The version of an app to make a view with (read when a view is made; an open view keeps its own); the app's first version when absent.</param>
+/// <param name="openProgram">Opens a program app (an entry with <c>Program</c>), after the app in front was left; it makes no view.</param>
+/// <param name="cancelProgramOpen">Cancels a program app's open still waiting for its window; called by every pick and Home before they wait their turn.</param>
 public sealed class AppSwitcher(
     LauncherConfig config,
     Func<AppEntry, Task<IAppView>> createView,
@@ -20,7 +22,9 @@ public sealed class AppSwitcher(
     Action<string>? log = null,
     TimeProvider? time = null,
     TimeSpan? pauseTimeout = null,
-    Func<string, AppEntry>? chosen = null)
+    Func<string, AppEntry>? chosen = null,
+    Func<AppEntry, Task>? openProgram = null,
+    Action? cancelProgramOpen = null)
 {
     /// <summary>The longest Home or another app waits for the app being left to pause.</summary>
     public static readonly TimeSpan DefaultPauseTimeout = TimeSpan.FromSeconds(2);
@@ -32,6 +36,9 @@ public sealed class AppSwitcher(
     // The entry each view was made with. Back and the pause use it, not what `chosen` says now: a view that was
     // made as one version is left, and paused, as that version until it is closed.
     private readonly Dictionary<string, AppEntry> _entries = new();
+    // Each pick and Home takes the next number before waiting its turn: the latest request wins, so a pick overtaken
+    // while it waited does nothing (a second OK on a program app, then Home, during the wait for its window).
+    private long _requests;
 
     /// <summary>The app currently in front, or null on the home screen (or the desktop and VLC, which are not apps).</summary>
     public string? CurrentAppId { get; private set; }
@@ -42,12 +49,26 @@ public sealed class AppSwitcher(
     public async Task OpenAsync(string appId)
     {
         var entry = Find(appId);
+        var request = Interlocked.Increment(ref _requests);
+        // A program open waiting for its window holds the turn; it is cancelled so this request gets it.
+        cancelProgramOpen?.Invoke();
         await _gate.WaitAsync();
         try
         {
+            if (Interlocked.Read(ref _requests) != request)
+            {
+                log?.Invoke($"open {appId}: dropped, a later pick or Home came first");
+                return;
+            }
             if (CurrentAppId == appId)
                 return;
             await LeaveAsync();
+            // A program app (Plex HTPC) has no view: the launcher steps aside for it, so no app is in front here.
+            if (entry.IsProgram && openProgram is not null)
+            {
+                await openProgram(entry);
+                return;
+            }
             var view = await ViewForAsync(entry);
             hideHome();
             view.Show();
@@ -83,8 +104,11 @@ public sealed class AppSwitcher(
         }
     }
 
+    /// <summary>Always goes home, after any request already under way; a pick still waiting its turn is dropped.</summary>
     public async Task GoHomeAsync()
     {
+        Interlocked.Increment(ref _requests);
+        cancelProgramOpen?.Invoke();
         await _gate.WaitAsync();
         try
         {

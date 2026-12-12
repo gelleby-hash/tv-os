@@ -15,8 +15,8 @@ public sealed class KeyboardHookTests
 
     private const int VkMediaNextTrack = 176;
 
-    private static bool Swallow(int vkCode, bool appInFront = false, bool launcherInFront = true, int[]? homeKeys = null, bool appTakesNext = false) =>
-        KeyboardHook.ShouldSwallow(homeKeys ?? HomeKeys, VkBrowserBack, VkApps, VkBrowserSearch, ExtraKeys, appInFront, launcherInFront, vkCode, appTakesNext);
+    private static bool Swallow(int vkCode, bool appInFront = false, bool launcherInFront = true, int[]? homeKeys = null, bool appTakesNext = false, bool programInFront = false) =>
+        KeyboardHook.ShouldSwallow(homeKeys ?? HomeKeys, VkBrowserBack, VkApps, VkBrowserSearch, ExtraKeys, appInFront, launcherInFront, vkCode, appTakesNext, programInFront);
 
     [Fact]
     public void KeyEvent_reports_every_event_when_ReportAll()
@@ -61,8 +61,8 @@ public sealed class KeyboardHookTests
     public void ShouldSwallow_MenuWhileAppInFront_EvenWhenNotAnExtraKey()
     {
         // The 3-lines key opens the item menu in the app in front (2026-11-15), so it never reaches the app as a key.
-        Assert.True(KeyboardHook.ShouldSwallow(HomeKeys, VkBrowserBack, VkApps, VkBrowserSearch, [], true, true, VkApps, false));
-        Assert.False(KeyboardHook.ShouldSwallow(HomeKeys, VkBrowserBack, VkApps, VkBrowserSearch, [], false, true, VkApps, false));
+        Assert.True(KeyboardHook.ShouldSwallow(HomeKeys, VkBrowserBack, VkApps, VkBrowserSearch, [], true, true, VkApps, false, false));
+        Assert.False(KeyboardHook.ShouldSwallow(HomeKeys, VkBrowserBack, VkApps, VkBrowserSearch, [], false, true, VkApps, false, false));
     }
 
     [Fact]
@@ -70,8 +70,8 @@ public sealed class KeyboardHookTests
     {
         // The Search key frees and parks the remote's air mouse (2026-11-15), on the home screen and in an app alike.
         foreach (var appInFront in new[] { false, true })
-            Assert.True(KeyboardHook.ShouldSwallow(HomeKeys, VkBrowserBack, VkApps, VkBrowserSearch, [], appInFront, true, VkBrowserSearch, false));
-        Assert.False(KeyboardHook.ShouldSwallow(HomeKeys, VkBrowserBack, VkApps, VkBrowserSearch, [], false, false, VkBrowserSearch, false));
+            Assert.True(KeyboardHook.ShouldSwallow(HomeKeys, VkBrowserBack, VkApps, VkBrowserSearch, [], appInFront, true, VkBrowserSearch, false, false));
+        Assert.False(KeyboardHook.ShouldSwallow(HomeKeys, VkBrowserBack, VkApps, VkBrowserSearch, [], false, false, VkBrowserSearch, false, false));
     }
 
     [Fact]
@@ -101,6 +101,41 @@ public sealed class KeyboardHookTests
         // The desktop button stepped the launcher aside: the desktop and VLC keep their keys.
         Assert.False(Swallow(VkBrowserSearch, launcherInFront: false));
         Assert.False(Swallow(VkApps, launcherInFront: false));
+    }
+
+    [Fact]
+    public void ShouldSwallow_ExtraKeysWhileProgramInFront()
+    {
+        // A program app (Plex HTPC) has the screen and the launcher is hidden: Search must not open Windows search over it.
+        Assert.True(Swallow(VkBrowserSearch, launcherInFront: false, programInFront: true));
+        Assert.True(Swallow(VkApps, launcherInFront: false, programInFront: true));
+    }
+
+    [Fact]
+    public void ShouldSwallow_PointerKeyWhileProgramInFront()
+    {
+        Assert.True(KeyboardHook.ShouldSwallow(HomeKeys, VkBrowserBack, VkApps, VkBrowserSearch, [], false, false, VkBrowserSearch, false, true));
+    }
+
+    [Fact]
+    public void ShouldSwallow_ArrowsAndOkPassToProgram()
+    {
+        // Plex HTPC is driven by the remote's arrows and OK: the hook must never keep them from it.
+        foreach (var vk in new[] { 0x25, 0x27, 0x26, 0x28, 0x0D })
+            Assert.False(Swallow(vk, appInFront: false, launcherInFront: false, programInFront: true));
+    }
+
+    [Fact]
+    public void ShouldSwallow_BackPassesToProgram()
+    {
+        Assert.False(Swallow(VkBrowserBack, appInFront: false, launcherInFront: false, programInFront: true));
+    }
+
+    [Fact]
+    public void ShouldSwallow_DesktopButton_ExtrasStillPass()
+    {
+        Assert.False(Swallow(VkBrowserSearch, launcherInFront: false, programInFront: false));
+        Assert.False(Swallow(VkApps, launcherInFront: false, programInFront: false));
     }
 
     [Fact]

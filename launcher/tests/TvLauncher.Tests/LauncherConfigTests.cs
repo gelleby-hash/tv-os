@@ -249,7 +249,7 @@ public sealed class LauncherConfigTests : IDisposable
         var page = ParsedScriptConfig(cfg.ToPageConfigScript(layout));
 
         var apps = page.GetProperty("apps").EnumerateArray().ToList();
-        Assert.Equal(6, apps.Count);
+        Assert.Equal(7, apps.Count);
         var c4 = apps[2];
         Assert.Equal("channel4", c4.GetProperty("id").GetString());
         Assert.Equal("tv", c4.GetProperty("version").GetString());
@@ -365,11 +365,11 @@ public sealed class LauncherConfigTests : IDisposable
     }
 
     [Fact]
-    public void Load_RepoConfig_ReadsTheSixApps()
+    public void Load_RepoConfig_ReadsTheSevenApps()
     {
         var cfg = LauncherConfig.Load(RepoConfigPath);
 
-        Assert.Equal(["youtube", "disney", "channel4", "netflix", "prime", "plex"], cfg.Apps.Select(a => a.Id));
+        Assert.Equal(["youtube", "disney", "channel4", "netflix", "prime", "plex", "plexhtpc"], cfg.Apps.Select(a => a.Id));
         var ytApp = cfg.Apps[0];
         var disneyApp = cfg.Apps[1];
         // One version each, in the profile folders the family is already signed in to (WebView2-youtube, WebView2-disney).
@@ -506,7 +506,7 @@ public sealed class LauncherConfigTests : IDisposable
         var cfg = LauncherConfig.Load(RepoConfigPath);
 
         Assert.Null(cfg.Location);
-        Assert.Equal(new[] { "youtube", "disney", "channel4", "netflix", "prime", "plex" }, cfg.Apps.Select(a => a.Id));
+        Assert.Equal(new[] { "youtube", "disney", "channel4", "netflix", "prime", "plex", "plexhtpc" }, cfg.Apps.Select(a => a.Id));
         var web = new DirectoryInfo(AppContext.BaseDirectory);
         while (web != null && !Directory.Exists(Path.Combine(web.FullName, "web", "icons"))) web = web.Parent;
         Assert.NotNull(web);
@@ -1164,4 +1164,92 @@ public sealed class LauncherConfigTests : IDisposable
         Assert.Equal("auto", d.GetProperty("scenery").GetString());
         Assert.True(d.GetProperty("effects").GetBoolean());
     }
+
+    private const string PlexHtpcEntry = """{ "Id": "plexhtpc", "Name": "Plex HTPC", "Icon": "icons/plex.svg", "Program": "C:\\Program Files\\Plex\\Plex HTPC\\Plex HTPC.exe", "PauseKey": "Ctrl+P" }""";
+
+    // The valid YouTube entry plus the given extra app entry.
+    private string WriteWith(string appEntry) =>
+        Write(ConfigJson().Replace("\"Apps\": [", "\"Apps\": [ " + appEntry + ","));
+
+    private string LoadError(string appEntry) =>
+        Assert.Throws<InvalidDataException>(() => LauncherConfig.Load(WriteWith(appEntry))).Message;
+
+    [Fact]
+    public void ProgramApp_Read()
+    {
+        var app = LauncherConfig.Load(WriteWith(PlexHtpcEntry)).Apps.Single(a => a.Id == "plexhtpc");
+        var e = app.Default;
+        Assert.True(e.IsProgram);
+        Assert.Equal(@"C:\Program Files\Plex\Plex HTPC\Plex HTPC.exe", e.Program);
+        Assert.Equal(new KeyChord(0x50, Ctrl: true), e.PauseKey);
+        Assert.Equal("", e.Url);
+        Assert.Equal("Plex HTPC", e.Name);
+        Assert.Equal("", e.BrowserArgs);
+        Assert.Equal(BackMode.History, e.Back);
+        Assert.Equal("default", e.VersionId);
+        Assert.Equal("Plex HTPC", e.VersionName);
+        Assert.Equal("plexhtpc", e.ProfileId);
+        Assert.Equal("icons/plex.svg", e.Icon);
+    }
+
+    [Fact]
+    public void RepoConfig_PlexHtpc()
+    {
+        // Plex HTPC, the Windows program, as a tile of its own right after the Plex website, which stays as it was.
+        var apps = LauncherConfig.Load(RepoConfigPath).Apps.ToList();
+        var index = apps.FindIndex(a => a.Id == "plexhtpc");
+        Assert.True(index > 0, "no plexhtpc entry");
+        Assert.Equal("plex", apps[index - 1].Id);
+        var htpc = apps[index].Default;
+        Assert.True(htpc.IsProgram);
+        Assert.Equal(@"C:\Program Files\Plex\Plex HTPC\Plex HTPC.exe", htpc.Program);
+        Assert.Equal(new KeyChord(0x50, Ctrl: true), htpc.PauseKey);
+        Assert.Equal("Plex HTPC", htpc.Name);
+        Assert.Equal("icons/plex.svg", htpc.Icon);
+        var plex = apps[index - 1].Default;
+        Assert.Equal("https://app.plex.tv/desktop", plex.Url);
+        Assert.False(plex.IsProgram);
+    }
+
+    [Fact]
+    public void ProgramApp_NoPauseKey_Null()
+    {
+        var entry = """{ "Id": "p", "Name": "P", "Program": "C:\\x\\p.exe" }""";
+        var e = LauncherConfig.Load(WriteWith(entry)).Apps.Single(a => a.Id == "p").Default;
+        Assert.Null(e.PauseKey);
+        Assert.True(e.IsProgram);
+    }
+
+    [Fact]
+    public void ProgramApp_UrlAndProgram_Error() =>
+        Assert.Contains("has both a Url field and a Program field",
+            LoadError("""{ "Id": "p", "Url": "https://x.test", "Program": "C:\\x\\p.exe" }"""));
+
+    [Theory]
+    [InlineData("Plex HTPC.exe")]
+    [InlineData("C:\\x\\plex.bat")]
+    public void ProgramApp_NotAnExe_Error(string program) =>
+        Assert.Contains("the Program field must be a full path to an .exe file",
+            LoadError("{ \"Id\": \"p\", \"Program\": \"" + program.Replace("\\", "\\\\") + "\" }"));
+
+    [Fact]
+    public void ProgramApp_BadPauseKey_Error() =>
+        Assert.Contains("the PauseKey field",
+            LoadError("""{ "Id": "p", "Program": "C:\\x\\p.exe", "PauseKey": "Ctrl+" }"""));
+
+    [Theory]
+    [InlineData("\"ArrowNav\": true", "the ArrowNav field is for web apps")]
+    [InlineData("\"BrowserArgs\": \"x\"", "the BrowserArgs field is for web apps")]
+    public void ProgramApp_WebField_Error(string field, string message) =>
+        Assert.Contains(message, LoadError("{ \"Id\": \"p\", \"Program\": \"C:\\\\x\\\\p.exe\", " + field + " }"));
+
+    [Fact]
+    public void ProgramApp_InVersions_Error() =>
+        Assert.Contains("a version cannot have a Program field",
+            LoadError("""{ "Id": "p", "Versions": [ { "Id": "v", "Program": "C:\\x\\p.exe" } ] }"""));
+
+    [Fact]
+    public void WebApp_PauseKey_Error() =>
+        Assert.Contains("the PauseKey field is for program apps",
+            LoadError("""{ "Id": "w", "Url": "https://x.test", "PauseKey": "Ctrl+P" }"""));
 }

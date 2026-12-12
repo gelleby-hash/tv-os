@@ -15,8 +15,10 @@ public enum KeepStep
 /// Decides, check by check for as long as the launcher runs, whether it asks for the front back (<c>KeepFront</c> in
 /// the config, for the box). On the mini PC a hidden window of the sound card's volume panel took the front and the
 /// remote's keys two hours into an evening (log, 2026-12-03 23:28). A window that has the front for less than
-/// <see cref="LostFor"/> is left alone. Nothing is asked while the launcher has stepped aside (hidden by the desktop
-/// button or Windows' location settings, or minimised) or while Windows shows a desktop of its own (its permission
+/// <see cref="LostFor"/> is left alone. While the launcher has stepped aside for a program app (Plex HTPC), the front
+/// it keeps is that program's window, by the same rules. Nothing is asked while the launcher has stepped aside
+/// otherwise (hidden by the desktop button or Windows' location settings, or minimised) or while Windows shows a
+/// desktop of its own (its permission
 /// prompt, the lock screen). Windows can refuse for as long as one of its own full-screen screens is up (log,
 /// 2026-12-04: 120 requests refused in 60 s), so after <see cref="EagerFor"/> it asks only every
 /// <see cref="SlowEvery"/>: each request sends an empty mouse input.

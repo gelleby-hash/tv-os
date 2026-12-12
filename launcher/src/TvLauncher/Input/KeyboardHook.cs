@@ -18,8 +18,8 @@ public sealed class HomePressedEventArgs(long timestamp) : EventArgs
 /// <see cref="AppInFront"/>; on the home screen it passes to the page. The menu key likewise raises
 /// <see cref="MenuPressed"/> and is swallowed while an app is in front. The pointer key raises
 /// <see cref="PointerKeyPressed"/> and is swallowed while the launcher is in front. The extra keys (the remote's Search and
-/// menu buttons) are swallowed while <see cref="LauncherInFront"/>, and pass when the desktop button stepped the
-/// launcher aside. Events flagged as injected count as real: Windows flags the Rii i25's Home and Back so, and
+/// menu buttons) are swallowed while <see cref="LauncherInFront"/> or <see cref="ProgramInFront"/>, and pass when the
+/// desktop button stepped the launcher aside. Events flagged as injected count as real: Windows flags the Rii i25's Home and Back so, and
 /// the launcher never sends these keys itself.
 /// The hook lives on its own message-loop thread: Windows calls a low-level hook on the thread that set it,
 /// holds up every keystroke on the PC while it runs, and silently drops a hook that keeps timing out, so it
@@ -130,6 +130,13 @@ public sealed class KeyboardHook : IDisposable
     public volatile bool LauncherInFront = true;
 
     /// <summary>
+    /// True while a program app (a Windows program the launcher started, such as Plex HTPC) has the screen; set by the
+    /// window. The extra keys are then kept from Windows (Search would open Windows search over the program), while Back
+    /// passes to the program. Read on the hook thread, so volatile.
+    /// </summary>
+    public volatile bool ProgramInFront;
+
+    /// <summary>
     /// Raised like <see cref="HomePressed"/> for each of the first key-downs the hook sees (<see cref="ReportKeys"/> of
     /// them), with the key's code and whether Windows flagged it injected. After a boot a viewer found the remote dead
     /// until the mouse moved (owner, 2026-11-08), and the log could not say whether the keys reached Windows.
@@ -171,11 +178,12 @@ public sealed class KeyboardHook : IDisposable
             var appInFront = AppInFront;
             var launcherInFront = LauncherInFront;
             var appTakesNext = AppTakesNext;
+            var programInFront = ProgramInFront;
             // TickCount64 rather than info.time, which is 32-bit and wraps after 49.7 days of uptime.
             var now = Environment.TickCount64;
             if (TakeReport(ref _reportKeys, keyDown))
                 RaiseKeyReported(vkCode, (info.flags & NativeMethods.LLKHF_INJECTED) != 0);
-            var swallow = ShouldSwallow(_homeVks, _backVk, _menuVk, _pointerVk, _swallowVks, appInFront, launcherInFront, vkCode, appTakesNext);
+            var swallow = ShouldSwallow(_homeVks, _backVk, _menuVk, _pointerVk, _swallowVks, appInFront, launcherInFront, vkCode, appTakesNext, programInFront);
             if (KeyEventFor(ReportAll, vkCode, keyDown, info.flags, swallow) is { } report)
                 RaiseKeyEvent(report.Vk, report.Down, report.Injected, report.Swallowed);
             if (_homeFilter.ShouldTrigger(vkCode, keyDown, now))
@@ -197,17 +205,18 @@ public sealed class KeyboardHook : IDisposable
     /// <summary>
     /// Every event of a Home key is kept from the app in front, of the Back and menu keys while an app is in front,
     /// of the next-track key while an app that takes it is in front, and of the pointer key and the extra keys while
-    /// the launcher is in front.
+    /// the launcher or a program app is in front.
     /// Whether Windows flagged the event as injected is not asked (see the class summary).
     /// </summary>
     internal static bool ShouldSwallow(
         IReadOnlyList<int> homeVks, int backVk, int menuVk, int pointerVk, IReadOnlyList<int> swallowVks, bool appInFront, bool launcherInFront, int vkCode,
-        bool appTakesNext) =>
+        bool appTakesNext, bool programInFront) =>
         homeVks.Contains(vkCode)
         || (appInFront && (vkCode == backVk || vkCode == menuVk))
         || (appInFront && appTakesNext && vkCode == NextTrackVk)
         || (launcherInFront && vkCode == pointerVk)
-        || (launcherInFront && swallowVks.Contains(vkCode));
+        || (launcherInFront && swallowVks.Contains(vkCode))
+        || (programInFront && (vkCode == pointerVk || swallowVks.Contains(vkCode)));
 
     /// <summary>True, and one fewer left, for a key-down while any are left to report.</summary>
     internal static bool TakeReport(ref int left, bool keyDown)

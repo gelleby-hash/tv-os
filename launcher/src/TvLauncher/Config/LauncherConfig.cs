@@ -15,8 +15,9 @@ public enum BackMode
 }
 
 /// <summary>
-/// One version of an app: a web page shown in its own view inside the launcher's window. Id and Name are the
-/// app's (views, logs and bridge messages go by them); Icon is the version's own, else the app's.
+/// One version of an app: a web page shown in its own view inside the launcher's window, or a Windows program
+/// (<see cref="Program"/>, with no Url). Id and Name are the app's (views, logs and bridge messages go by them);
+/// Icon is the version's own, else the app's.
 /// </summary>
 public sealed record AppEntry(
     string Id,
@@ -48,7 +49,13 @@ public sealed record AppEntry(
     string? PlayerExpand = null,
     string? PlayerBack = null,
     string? PlayerControls = null,
-    string? BackEscape = null);
+    string? BackEscape = null,
+    string? Program = null,
+    KeyChord? PauseKey = null)
+{
+    /// <summary>A program app starts a Windows program instead of showing a web page.</summary>
+    public bool IsProgram => Program is not null;
+}
 
 /// <summary>An app the family picks on the home row, with one or more versions; the first is the default.</summary>
 public sealed record AppDefinition(string Id, string Name, string? Icon, IReadOnlyList<AppEntry> Versions)
@@ -252,6 +259,12 @@ public sealed class LauncherConfig
     private static AppDefinition ReadApp(string path, RawApp a)
     {
         string Problem(string what) => $"{path}: app '{a.Id}': {what}";
+        if (a.Program is not null)
+        {
+            if (a.Versions is not null)
+                throw new InvalidDataException(Problem("has both a Program field and a Versions field. A program app has one version."));
+            return new AppDefinition(a.Id!, a.Name ?? a.Id!, a.Icon, [ReadProgram(path, a)]);
+        }
         if (a.Versions is null)
             return new AppDefinition(a.Id!, a.Name ?? a.Id!, a.Icon, [ReadEntry(path, a, a, "default", a.Name ?? a.Id!, a.Id!, $"app '{a.Id}': ")]);
 
@@ -265,6 +278,8 @@ public sealed class LauncherConfig
             throw new InvalidDataException(Problem("every entry in the Versions field needs an Id."));
         if (a.Versions.Select(v => v!.Id).Distinct().Count() != a.Versions.Count)
             throw new InvalidDataException(Problem("the Id values in the Versions field must be unique."));
+        if (a.Versions.Any(v => v!.Program is not null))
+            throw new InvalidDataException(Problem("a version cannot have a Program field. Only an app can."));
         // Each version has its own profile folder, so its own sign-in (measured 2026-11-02: Channel 4's TV app as a Google TV device, client=googletv, refused a sign-in made as a Freeview device, 401 on api.channel4.com/online/v2/auth/token).
         var versions = a.Versions
             .Select(v => ReadEntry(path, a, v!, v!.Id!, v.Name ?? v.Id!, $"{a.Id}-{v.Id}", $"app '{a.Id}': version '{v.Id}': "))
@@ -272,10 +287,43 @@ public sealed class LauncherConfig
         return new AppDefinition(a.Id!, a.Name ?? a.Id!, a.Icon, versions);
     }
 
+    // A program app: a full path to an .exe, an optional pause key, and none of the web app's fields.
+    private static AppEntry ReadProgram(string path, RawApp a)
+    {
+        string Problem(string what) => $"{path}: app '{a.Id}': {what}";
+        if (a.Url is not null)
+            throw new InvalidDataException(Problem("has both a Url field and a Program field. A program app has no Url."));
+        var webFields = new (string Field, bool Given)[]
+        {
+            ("UserAgent", a.UserAgent is not null), ("BrowserArgs", a.BrowserArgs is not null), ("BoostGain", a.BoostGain is not null),
+            ("Back", a.Back is not null), ("DirectPauseFallback", a.DirectPauseFallback is not null), ("ArrowNav", a.ArrowNav is not null),
+            ("PhoneMic", a.PhoneMic is not null), ("HidePlayReady", a.HidePlayReady is not null), ("PauseButton", a.PauseButton is not null),
+            ("ExitWhenEmpty", a.ExitWhenEmpty is not null), ("HideElements", a.HideElements is not null), ("NextButton", a.NextButton is not null),
+            ("PlayerEscape", a.PlayerEscape is not null), ("FocusAfterPlayer", a.FocusAfterPlayer is not null), ("FocusRing", a.FocusRing is not null),
+            ("BackPage", a.BackPage is not null), ("BackPageMark", a.BackPageMark is not null), ("PlayerLayer", a.PlayerLayer is not null),
+            ("FocusFirst", a.FocusFirst is not null), ("PlayerExpand", a.PlayerExpand is not null), ("PlayerBack", a.PlayerBack is not null),
+            ("PlayerControls", a.PlayerControls is not null), ("BackEscape", a.BackEscape is not null),
+        };
+        foreach (var (field, given) in webFields)
+            if (given)
+                throw new InvalidDataException(Problem($"the {field} field is for web apps; a program app has only Id, Name, Icon, Program and PauseKey."));
+        var program = a.Program!.Trim();
+        if (!Path.IsPathFullyQualified(program) || !program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException(Problem($"the Program field must be a full path to an .exe file, such as C:\\Program Files\\Plex\\Plex HTPC\\Plex HTPC.exe, not '{a.Program}'."));
+        KeyChord? pauseKey = null;
+        if (a.PauseKey is not null)
+            pauseKey = KeyChord.Parse(a.PauseKey)
+                ?? throw new InvalidDataException(Problem($"the PauseKey field must be Ctrl, Alt or Shift (each at most once) joined with + to a letter, a digit or Space, such as Ctrl+P, not '{a.PauseKey}'."));
+        return new AppEntry(a.Id!, a.Name ?? a.Id!, a.Icon, "", null, "", null, BackMode.History, false, false, false, false, null,
+            "default", a.Name ?? a.Id!, a.Id!, Program: program, PauseKey: pauseKey);
+    }
+
     // The fields of one version, or of a single-version app. The prefix leads every message.
     private static AppEntry ReadEntry(string path, RawApp app, RawApp a, string versionId, string versionName, string profileId, string where)
     {
         string Problem(string what) => $"{path}: {where}{what}";
+        if (a.PauseKey is not null)
+            throw new InvalidDataException(Problem("the PauseKey field is for program apps (those with a Program field), not web apps."));
         if (string.IsNullOrWhiteSpace(a.Url))
             throw new InvalidDataException(Problem(a.Kind is not null || a.Target is not null
                 ? "the Url field is missing. This launcher.json is from the launcher that opened separate windows; "
@@ -496,6 +544,10 @@ public sealed class LauncherConfig
         // A CSS selector: while the page shows what it matches, Back presses Escape and does nothing else (Plex's open
         // list in its player, which Escape closes; Back closed the whole player with the list open, 2026-12-02).
         public string? BackEscape { get; set; }
+        // A program app: the full path of the .exe the tile starts instead of a web page, and optionally the key that
+        // pauses it (Plex HTPC, "Ctrl+P").
+        public string? Program { get; set; }
+        public string? PauseKey { get; set; }
         // The versions of this app, each read with the rules of an app's own fields (a Url and the rest).
         public List<RawApp?>? Versions { get; set; }
 

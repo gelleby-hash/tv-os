@@ -24,7 +24,8 @@ namespace TvLauncher;
 
 /// <summary>
 /// The full-screen launcher window: the home page in WebView2, the app views stacked above it, the Home key,
-/// and the Spotlight photos. Topmost whenever it is shown; only the desktop button hides it, and Home brings it back.
+/// and the Spotlight photos. Topmost whenever it is shown; only the desktop button and a program app (Plex HTPC) hide it,
+/// and Home brings it back.
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -55,6 +56,7 @@ public partial class MainWindow : Window
     // The home row as the family arranged it: the host's single source of truth, saved in state.json on every change.
     private AppLayout _layout;
     private AppSwitcher? _switcher;
+    private ProgramApps? _programs;
     private HostBridge? _bridge;
     private LocationCoordinator? _location;
     private KeyboardHook? _hook;
@@ -140,7 +142,15 @@ public partial class MainWindow : Window
             _layout = AppLayout.Resolve(_config.Apps, _state.Apps);
             // The saved list may name apps no longer in launcher.json; keeping only the resolved choices drops them on the next save.
             _state = _state with { Apps = _layout.Choices };
-            _switcher = new AppSwitcher(_config, CreateViewAsync, ShowHome, HideHome, Log, chosen: id => _layout.Chosen(id));
+            // A program app's open and exit can finish off the UI thread. The exit only queues Home: it must not wait for
+            // this thread, and Home itself logs any failure.
+            _programs = new ProgramApps(
+                new ProgramHost(_windows, Log),
+                stepAside: () => Dispatcher.Invoke(StepAsideForProgram),
+                comeBack: () => Dispatcher.InvokeAsync(GoHome),
+                Log);
+            _switcher = new AppSwitcher(_config, CreateViewAsync, ShowHome, HideHome, Log, chosen: id => _layout.Chosen(id),
+                openProgram: _programs.OpenAsync, cancelProgramOpen: _programs.CancelOpen);
             _bridge = new HostBridge(_switcher, new PowerActions(this, _timing, _dev), _timing);
             _bridge.PageReady += OnPageReady;
             _bridge.BoostToggled += OnBoostToggled;
@@ -174,7 +184,8 @@ public partial class MainWindow : Window
             StartVerboseKeys();
             StartVerboseQuietKey();
             StartVerbosePointer();
-            // Hidden by the desktop button (PowerActions.ShowDesktop): the desktop and VLC keep the extra keys.
+            // Hidden by the desktop button (PowerActions.ShowDesktop): the desktop and VLC keep the extra keys. Hidden for a
+            // program app (StepAsideForProgram): the hook's ProgramInFront keeps them from Windows instead.
             IsVisibleChanged += (_, e) =>
             {
                 _hook.LauncherInFront = (bool)e.NewValue;
@@ -315,6 +326,15 @@ public partial class MainWindow : Window
     {
         try
         {
+            // First, while the program app may still be in front: its pause key, and a waiting open cancelled, which
+            // also lets AppSwitcher's lock go. The hook's flag goes first, so a failure here cannot leave it set.
+            // SendInput only queues the key, which goes to whichever window is in front when it is handled, so the
+            // launcher waits a moment before it takes the front: else the key could land in the launcher and the film
+            // play on behind it.
+            if (_hook is not null)
+                _hook.ProgramInFront = false;
+            if (_programs?.BeforeHome() == true)
+                await Task.Delay(150);
             await _switcher!.GoHomeAsync();
         }
         catch (Exception ex)
@@ -513,6 +533,20 @@ public partial class MainWindow : Window
             _park?.Park();
     }
 
+    // Called by ProgramApps once the program app's window is in front: the launcher steps aside as the desktop button does
+    // (PowerActions.ShowDesktop), so the program has the screen and the remote's keys. Home or the program's exit can land
+    // between ProgramApps deciding this and this run on the UI thread; the launcher then stays.
+    private void StepAsideForProgram()
+    {
+        if (_programs?.Aside is null)
+            return;
+        // Before hiding: hidden, the hook passes the extra keys unless it knows a program app is in front.
+        if (_hook is not null)
+            _hook.ProgramInFront = true;
+        Topmost = false;
+        Hide();
+    }
+
     // The emergency key (the Rii's Search): the remote's air mouse is an ordinary mouse until the key is pressed
     // again, or Home is. Nothing without AirMouseDevice.
     private void OnPointerKeyPressed(object? sender, EventArgs e)
@@ -653,32 +687,66 @@ public partial class MainWindow : Window
     }
 
     // With KeepFront (the box): for as long as the launcher runs, asks for the front back once another window has had
-    // it for FrontKeeper.LostFor. Not while the launcher has stepped aside (hidden by the desktop button or Windows'
-    // location settings, or minimised), and not while Windows shows its permission prompt or lock screen.
+    // it for FrontKeeper.LostFor. While the launcher has stepped aside for a program app (Plex HTPC) it keeps the front
+    // for the program instead, so a stray window does not keep the remote's keys: any window of the program's process
+    // counts as in front (a dialog of its own, a recreated window), and each ask brings forward the program's main
+    // window as it is at that moment. Not while the launcher has stepped aside otherwise (hidden by the desktop button
+    // or Windows' location settings, or minimised), and not while Windows shows its permission prompt or lock screen.
     private void KeepTheFront()
     {
         if (!_config.KeepFront)
             return;
         var hwnd = new WindowInteropHelper(this).Handle;
         var keeper = new FrontKeeper();
+        var forProgramApp = false;
+        var forProgram = "";
+        var noWindowLogged = false;
         var eagerAsks = (int)(FrontKeeper.EagerFor / FrontKeeper.CheckEvery);
         string? lastProblem = null;
         _keepTimer = new DispatcherTimer { Interval = FrontKeeper.CheckEvery };
         _keepTimer.Tick += (_, _) =>
         {
-            var shown = IsVisible && WindowState != WindowState.Minimized;
-            switch (keeper.Next(_windows.InFront(hwnd), shown, _windows.OnInputDesktop()))
+            // Read once a tick: Home or the program's exit can clear it on another thread meanwhile.
+            var aside = _programs?.Aside;
+            if ((aside is not null) != forProgramApp)
+            {
+                // A loss for the launcher is never carried over to the program, or the other way.
+                forProgramApp = aside is not null;
+                keeper = new FrontKeeper();
+                lastProblem = null;
+                noWindowLogged = false;
+                forProgram = aside is not null ? $" for {aside.Id}" : "";
+            }
+            var inFront = forProgramApp ? _programs?.ProgramInFront() == true : _windows.InFront(hwnd);
+            var shown = forProgramApp || (IsVisible && WindowState != WindowState.Minimized);
+            switch (keeper.Next(inFront, shown, _windows.OnInputDesktop()))
             {
                 case KeepStep.Ask:
                     if (keeper.Asks == 1)
-                        Log($"front: lost for {FrontKeeper.LostFor.TotalSeconds:0} s, asking for it back; {_windows.Keyboard(hwnd)}");
-                    lastProblem = _windows.TryActivate(hwnd);
+                        Log($"front: lost for {FrontKeeper.LostFor.TotalSeconds:0} s, asking for it back{forProgram}; {_windows.Keyboard(hwnd)}");
+                    var target = forProgramApp ? _programs?.CurrentWindow() ?? IntPtr.Zero : hwnd;
+                    if (target != IntPtr.Zero)
+                    {
+                        lastProblem = _windows.TryActivate(target);
+                    }
+                    else
+                    {
+                        // The program has no window to bring forward just now (between windows, or exiting).
+                        lastProblem = "no window to bring forward";
+                        if (!noWindowLogged)
+                            Log($"front: no window{forProgram} to bring forward, ask skipped");
+                        noWindowLogged = true;
+                    }
                     if (keeper.Asks == eagerAsks)
-                        Log($"front: still lost after {keeper.Asks} ask(s), now asking every {FrontKeeper.SlowEvery.TotalSeconds:0} s; {_windows.Keyboard(hwnd)}; last: {lastProblem ?? "no refusal"}");
+                        Log($"front: still lost after {keeper.Asks} ask(s), now asking every {FrontKeeper.SlowEvery.TotalSeconds:0} s{forProgram}; {_windows.Keyboard(hwnd)}; last: {lastProblem ?? "no refusal"}");
                     break;
                 case KeepStep.Back:
-                    Log($"front: back after {keeper.LostTime.TotalSeconds:0.0} s, {keeper.Asks} ask(s)");
-                    // The keyboard goes where Home would put it: the app in front, else the home page.
+                    Log($"front: back{forProgram} after {keeper.LostTime.TotalSeconds:0.0} s, {keeper.Asks} ask(s)");
+                    noWindowLogged = false;
+                    // The keyboard goes where Home would put it: the app in front, else the home page. A program app's
+                    // window keeps its own.
+                    if (forProgramApp)
+                        break;
                     if (_switcher?.CurrentAppId is null)
                         _webView?.Focus();
                     else

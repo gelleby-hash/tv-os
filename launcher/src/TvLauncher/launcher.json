@@ -95,6 +95,13 @@
       "BackEscape": "[class*=\"Menu-menuPortal\"]",
       "HideElements": "[class*=\"Player-fullPlayerContainer\"] > [class*=\"AudioVideoFullPlayer-overlayButton\"]",
       "Icon": "icons/plex.svg"
+    },
+    {
+      "Id": "plexhtpc",
+      "Name": "Plex HTPC",
+      "Program": "C:\\Program Files\\Plex\\Plex HTPC\\Plex HTPC.exe",
+      "PauseKey": "Ctrl+P",
+      "Icon": "icons/plex.svg"
     }
   ],
   "HomeKeyVk": 172,

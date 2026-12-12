@@ -36,7 +36,8 @@ public sealed class AppSwitcherTests
         }
     }
 
-    private AppSwitcher Switcher(TimeSpan? pauseTimeout = null, LauncherConfig? config = null, Func<string, AppEntry>? chosen = null) => new(
+    private AppSwitcher Switcher(TimeSpan? pauseTimeout = null, LauncherConfig? config = null, Func<string, AppEntry>? chosen = null,
+        Func<AppEntry, Task>? openProgram = null, Action? cancelProgramOpen = null) => new(
         config ?? RepoConfig(),
         CreateViewAsync,
         () =>
@@ -48,7 +49,9 @@ public sealed class AppSwitcherTests
         Log,
         _time,
         pauseTimeout,
-        chosen);
+        chosen,
+        openProgram,
+        cancelProgramOpen);
 
     // Channel 4's version from the shipped config: "tv" (Back: Page, pauses by Space) or "web" (Back: History, Pause button).
     private static AppEntry Channel4(string versionId) =>
@@ -192,6 +195,122 @@ public sealed class AppSwitcherTests
         Assert.False(View("youtube").Playing);
         Assert.Equal("disney", sw.CurrentAppId);
         Assert.Equal(2, sw.Views.Count);
+    }
+
+    [Fact]
+    public async Task Open_ProgramApp_HandsItOver()
+    {
+        // A program app (Plex HTPC) has no view: the app in front is left as for any other pick, then the program is
+        // handed over, and the launcher's own window is the program app's business.
+        var sw = Switcher(
+            config: ConfigWithApps("""
+                [ { "Id": "youtube", "Url": "https://www.youtube.com/tv" },
+                  { "Id": "plexhtpc", "Name": "Plex HTPC", "Program": "C:\\Program Files\\Plex\\Plex HTPC\\Plex HTPC.exe", "PauseKey": "Ctrl+P" } ]
+                """),
+            openProgram: entry =>
+            {
+                _calls.Add("program " + entry.Id + " " + entry.Program);
+                return Task.CompletedTask;
+            });
+        await sw.OpenAsync("youtube");
+        View("youtube").Playing = true;
+        _calls.Clear();
+
+        await sw.OpenAsync("plexhtpc");
+
+        Assert.Equal(["youtube.key Space", "youtube.hide", @"program plexhtpc C:\Program Files\Plex\Plex HTPC\Plex HTPC.exe"], _calls);
+        Assert.Contains("pause youtube: PausedBySpace", _logs);
+        Assert.False(_made.ContainsKey("plexhtpc"));
+        Assert.Null(sw.CurrentAppId);
+        Assert.Single(sw.Views);
+    }
+
+    private static LauncherConfig WebAndProgramConfig() => ConfigWithApps("""
+        [ { "Id": "youtube", "Url": "https://www.youtube.com/tv" },
+          { "Id": "plexhtpc", "Name": "Plex HTPC", "Program": "C:\\x\\p.exe", "PauseKey": "Ctrl+P" } ]
+        """);
+
+    // A program open that waits for its window until the test lets it go, as ProgramApps does. A cancel only marks it,
+    // so the test decides when the waiting open unwinds; a cancelled open returns without stepping aside.
+    private sealed class HeldProgram(List<string> calls)
+    {
+        private readonly List<(TaskCompletionSource Release, bool[] Cancelled)> _waiting = new();
+
+        public int Opens { get; private set; }
+
+        public async Task OpenAsync(AppEntry entry)
+        {
+            Opens++;
+            calls.Add("program " + entry.Id);
+            var wait = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new[] { false });
+            _waiting.Add(wait);
+            await wait.Item1.Task;
+            calls.Add(wait.Item2[0] ? "program " + entry.Id + " cancelled" : "program " + entry.Id + " stepped aside");
+        }
+
+        public void Cancel()
+        {
+            calls.Add("cancel");
+            foreach (var (_, cancelled) in _waiting)
+                cancelled[0] = true;
+        }
+
+        public void ReleaseAll()
+        {
+            foreach (var (release, _) in _waiting)
+                release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task Open_ProgramTwiceThenHome_HomeWins()
+    {
+        // OK, OK, Home during the wait: the second open must not step aside after Home (review, 2026-12-12).
+        var program = new HeldProgram(_calls);
+        var sw = Switcher(config: WebAndProgramConfig(), openProgram: program.OpenAsync, cancelProgramOpen: program.Cancel);
+
+        var first = sw.OpenAsync("plexhtpc");
+        var second = sw.OpenAsync("plexhtpc");
+        var home = sw.GoHomeAsync();
+        program.ReleaseAll();
+        await Task.WhenAll(first, second, home).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(1, program.Opens);
+        Assert.Equal(["cancel", "program plexhtpc", "cancel", "cancel", "program plexhtpc cancelled", "showHome"], _calls);
+        Assert.Null(sw.CurrentAppId);
+    }
+
+    [Fact]
+    public async Task Open_ProgramThenWebApp_WebAppWins()
+    {
+        var program = new HeldProgram(_calls);
+        var sw = Switcher(config: WebAndProgramConfig(), openProgram: program.OpenAsync, cancelProgramOpen: program.Cancel);
+
+        var first = sw.OpenAsync("plexhtpc");
+        var second = sw.OpenAsync("youtube");
+        program.ReleaseAll();
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(["cancel", "program plexhtpc", "cancel", "program plexhtpc cancelled", "create youtube", "hideHome", "youtube.show"], _calls);
+        Assert.Equal("youtube", sw.CurrentAppId);
+    }
+
+    [Fact]
+    public async Task OpenAndHome_WithProgramCancel_AsBefore()
+    {
+        var cancels = 0;
+        var sw = Switcher(config: WebAndProgramConfig(), openProgram: _ => Task.CompletedTask, cancelProgramOpen: () => cancels++);
+
+        await sw.OpenAsync("youtube");
+        Assert.Equal(["create youtube", "hideHome", "youtube.show"], _calls);
+        View("youtube").Playing = true;
+        _calls.Clear();
+
+        await sw.GoHomeAsync();
+
+        Assert.Equal(["youtube.key Space", "youtube.hide", "showHome"], _calls);
+        Assert.Null(sw.CurrentAppId);
+        Assert.Equal(2, cancels);
     }
 
     [Fact]
