@@ -27,7 +27,7 @@ test('rowsHtml: one row per app, each with its focusable row and switch', () => 
     assert.ok(html.includes('data-app-row="' + id + '"'), id + ' row');
     assert.ok(html.includes('data-app-show="' + id + '"'), id + ' switch');
   }
-  assert.equal((html.match(/focusable/g) || []).length, 3 + 1 + 3, 'three rows, one version choice, three switches');
+  assert.equal((html.match(/focusable/g) || []).length, 3 + 1 + 3 + 3, 'three rows, one version choice, three switches, three restarts');
 });
 
 test('rowsHtml: a version control only where there is a choice, showing the chosen version', () => {
@@ -65,6 +65,21 @@ test('rowsHtml: names and icons are escaped, and the logo is the chosen version 
   assert.ok(html.includes('A &lt;b&gt; &amp; &quot;C&quot;'));
   assert.ok(html.includes('src="icons/a&quot;b.svg"'));
   assert.ok(P.rowsHtml(apps(), null).includes('src="icons/youtube.svg"'));
+});
+
+test('rowsHtml: every row has a Restart button after its switch', () => {
+  const P = load();
+  const html = P.rowsHtml(apps(), null);
+  for (const id of ['youtube', 'disney', 'channel4']) {
+    assert.ok(new RegExp('data-app-show="' + id + '"[\\s\\S]*?data-app-restart="' + id + '"[^>]*>Restart<').test(html), id + ' restart after its switch');
+  }
+});
+
+test('rowsHtml: a restarting app\'s button reads Restarting…', () => {
+  const P = load();
+  const html = P.rowsHtml(apps(), null, ['disney']);
+  assert.ok(/data-app-restart="disney"[^>]*>Restarting…</.test(html));
+  assert.ok(/data-app-restart="youtube"[^>]*>Restart</.test(html));
 });
 
 test('nextVersion: the version after the chosen one, wrapping', () => {

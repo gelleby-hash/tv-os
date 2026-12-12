@@ -689,7 +689,7 @@ body.overlay-on #home { opacity: 0.35; transform: scale(0.97); }
 /* ---------- the Apps panel ----------
    One row per app: the row (OK picks it up to move it), the version where there is a choice, and the show switch. Buttons are the
    panel's pill buttons, white in focus. A hidden app's row is dimmed; the row being carried lifts on the tiles' spring. */
-.apps-panel { width: 1180px; }
+.apps-panel { width: 1420px; }
 .apps-panel h3 { margin: 0 0 32px; }
 /* The list stays inside the 1080 stage: the panel's padding (88), the heading (about 58 plus its 32 margin) and a margin of about 100
    leave 748. Longer lists scroll in main.js (row.js), not by scrollbar. It is positioned so the rows' offsetTop is measured from it.
@@ -716,7 +716,7 @@ body.overlay-on #home { opacity: 0.35; transform: scale(0.97); }
 .app-row {
   flex: none;
   display: grid;
-  grid-template-columns: 1fr 230px 360px;
+  grid-template-columns: 1fr 230px 360px 240px;
   gap: 16px;
   align-items: stretch;
   transition: transform calc(0.5s * var(--motion)) var(--spring), opacity calc(0.25s * var(--motion)) ease;
@@ -730,6 +730,7 @@ body.overlay-on #home { opacity: 0.35; transform: scale(0.97); }
 .app-logo { box-sizing: border-box; width: 160px; height: 76px; padding: 10px 16px; object-fit: contain; border-radius: 16px; background: rgba(10, 10, 12, 0.72); }
 .app-name { font-weight: 600; }
 .app-version { grid-column: 2; padding: 0 24px; border-radius: 26px; }
+.app-restart { grid-column: 4; padding: 0 24px; border-radius: 26px; }
 .app-switch { grid-column: 3; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 0 30px; border-radius: 26px; }
 .app-switch > span { font-size: 26px; }
 .sw-track { position: relative; flex: none; width: 76px; height: 42px; border-radius: 21px; background: rgba(255, 255, 255, 0.3); transition: background calc(0.2s * var(--motion)) ease; }

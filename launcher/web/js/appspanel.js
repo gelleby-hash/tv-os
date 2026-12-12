@@ -38,8 +38,9 @@
     return i < 0 || to < 0 || to >= apps.length ? null : to;
   }
 
-  // One row per app: the row itself (pick it up to move it), the version choice where there is one, and the show switch.
-  function rowsHtml(apps, carryingId) {
+  // One row per app: the row itself (pick it up to move it), the version choice where there is one, the show switch, and
+  // Restart (Restarting… for an app in `restarting`, a list of ids that may be missing).
+  function rowsHtml(apps, carryingId, restarting) {
     return apps.map(function (a) {
       var id = esc(a.id), versions = a.versions || [];
       var cls = 'app-row' + (a.shown ? '' : ' off') + (a.id === carryingId ? ' carrying' : '');
@@ -52,6 +53,8 @@
         version +
         '<button class="pill-btn app-switch focusable' + (a.shown ? ' on' : '') + '" data-app-show="' + id + '" role="switch" aria-checked="' +
           (a.shown ? 'true' : 'false') + '" aria-label="' + label + '"><span>' + label + '</span><i class="sw-track"></i></button>' +
+        '<button class="pill-btn app-restart focusable" data-app-restart="' + id + '">' +
+          esc(tr((restarting || []).indexOf(a.id) >= 0 ? 'Restarting…' : 'Restart')) + '</button>' +
         '</div>';
     }).join('');
   }

@@ -563,6 +563,52 @@ test("OK on Channel 4's version posts appsVersion for the next one, wrapping", a
   assert.deepEqual(sent(page).slice(1), [{ type: 'appsVersion', id: 'channel4', version: 'tv' }]);
 });
 
+const restartOf = (page, id) => page.document.querySelector('[data-app-restart="' + id + '"]');
+
+test('OK on Restart posts appsRestart for that app', async () => {
+  const page = await openApps(layout());
+  restartOf(page, 'disney').click();
+  assert.deepEqual(sent(page), [{ type: 'appsRestart', id: 'disney' }]);
+});
+
+test('appRestart restarting relabels the button; restarted brings it back and toasts', async () => {
+  const page = await openApps(layout());
+  page.deliver({ type: 'appRestart', id: 'youtube', state: 'restarting' });
+  assert.equal(restartOf(page, 'youtube').textContent, 'Restarting…');
+  assert.equal(restartOf(page, 'disney').textContent, 'Restart');
+  page.deliver({ type: 'appRestart', id: 'youtube', state: 'restarted' });
+  assert.equal(restartOf(page, 'youtube').textContent, 'Restart');
+  assert.equal(toastText(page), 'YouTube restarted');
+});
+
+test('appRestart forced toasts restarted, failed, notrunning and busy toast their own text', async () => {
+  const page = await openApps(layout());
+  for (const [state, text] of [['forced', 'YouTube restarted'], ['failed', "Couldn't restart YouTube"],
+    ['notrunning', "YouTube isn't running"], ['busy', 'YouTube is restarting']]) {
+    page.deliver({ type: 'appRestart', id: 'youtube', state });
+    assert.equal(toastText(page), text, state);
+  }
+});
+
+test('OK on a Restarting… button posts nothing and toasts that the app is restarting', async () => {
+  const page = await openApps(layout());
+  page.deliver({ type: 'appRestart', id: 'youtube', state: 'restarting' });
+  restartOf(page, 'youtube').click();
+  assert.deepEqual(sent(page), []);
+  assert.equal(toastText(page), 'YouTube is restarting');
+});
+
+test('the focus stays on the Restart button through the redraws', async () => {
+  const page = await openApps([appOf('youtube', 'YouTube'), appOf('disney', 'Disney+')]);
+  page.pressKey(RIGHT);
+  page.pressKey(RIGHT);
+  assert.equal(page.focused().dataset.appRestart, 'youtube');
+  page.deliver({ type: 'appRestart', id: 'youtube', state: 'restarting' });
+  assert.equal(page.focused().dataset.appRestart, 'youtube');
+  page.deliver({ type: 'appRestart', id: 'youtube', state: 'restarted' });
+  assert.equal(page.focused().dataset.appRestart, 'youtube');
+});
+
 test('OK on a row picks it up, Down moves it one place, OK drops it', async () => {
   const page = await openApps(layout());
   appRow(page, 'youtube').click();

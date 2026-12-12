@@ -463,9 +463,12 @@
 
   // ---------- the Apps panel ----------
   // The host keeps the apps' order, which are shown and which version each plays; the panel only asks (appsMove, appsShow,
-  // appsVersion) and redraws from the host's answer, which arrives as an apps message even when the host refuses.
+  // appsVersion) and redraws from the host's answer, which arrives as an apps message even when the host refuses. Restart asks
+  // (appsRestart) and hears each step as an appRestart message; restartingIds are the apps whose restart is under way.
   var AP = window.TVAppsPanel;
-  var APP_CONTROLS = [['appRow', 'data-app-row'], ['appVersion', 'data-app-version'], ['appShow', 'data-app-show']];
+  var APP_CONTROLS = [['appRow', 'data-app-row'], ['appVersion', 'data-app-version'], ['appShow', 'data-app-show'],
+    ['appRestart', 'data-app-restart']];
+  var restartingIds = [];
   function appControl(box, attr, id) { return box.querySelector('[' + attr + '="' + CSS.escape(id) + '"]'); }
   function findApp(id) { return window.TVApps.all().filter(function (a) { return a.id === id; })[0]; }
 
@@ -485,7 +488,7 @@
       APP_CONTROLS.forEach(function (c) { if (focused.dataset[c[0]]) kept = { attr: c[1], id: focused.dataset[c[0]] }; });
     }
     var scrolled = box.scrollTop;
-    box.innerHTML = AP.rowsHtml(list, carryingId);
+    box.innerHTML = AP.rowsHtml(list, carryingId, restartingIds);
     fitApps();
     box.scrollTop = scrolled;   // a redraw keeps the list where it was; the focus move below only scrolls as far as needed
     if (!open) return;
@@ -513,9 +516,12 @@
 
   function activateApps(d) {
     if (carryingId && d.appRow !== carryingId) carryingId = null;   // a click elsewhere puts the row down
-    var list = window.TVApps.all(), id = d.appRow || d.appVersion || d.appShow, target = findApp(id);
+    var list = window.TVApps.all(), id = d.appRow || d.appVersion || d.appShow || d.appRestart, target = findApp(id);
     if (!target) return;
-    if (d.appRow) {
+    if (d.appRestart) {
+      if (restartingIds.indexOf(id) >= 0) toast(tr('{app} is restarting', { app: target.name }));
+      else H.post({ type: 'appsRestart', id: id });
+    } else if (d.appRow) {
       carryingId = d.appRow === carryingId ? null : d.appRow;
       drawApps();
     } else if (d.appVersion) {
@@ -526,6 +532,18 @@
       H.post({ type: 'appsShow', id: id, on: !target.shown });
     }
   }
+
+  // The host's word on a restart: the button reads Restarting… while it runs, and each outcome has its toast.
+  var RESTART_TOASTS = { restarted: '{app} restarted', forced: '{app} restarted', failed: "Couldn't restart {app}",
+    notrunning: "{app} isn't running", busy: '{app} is restarting' };
+  H.on('appRestart', function (msg) {
+    if (typeof msg.id !== 'string') return;
+    var app = findApp(msg.id), was = restartingIds.indexOf(msg.id) >= 0;
+    restartingIds = restartingIds.filter(function (x) { return x !== msg.id; });
+    if (msg.state === 'restarting' || (msg.state === 'busy' && was)) restartingIds.push(msg.id);
+    drawApps();
+    if (RESTART_TOASTS[msg.state] && app) toast(tr(RESTART_TOASTS[msg.state], { app: app.name }));
+  });
 
   // ---------- choosing the weather's place ----------
   // Three screens in one overlay: the pop-up (#locAsk), the countries (#locCountry) and the letters (#locSearch). Moving between
@@ -717,7 +735,7 @@
       lastApp = d.app;
       var app = allApps.filter(function (a) { return a.id === d.app; })[0];
       window.TVApps.launch(d.app).catch(function (e) { toast(tr('Could not open {app}.', { app: app ? app.name : tr('app') }) + ' ' + tr(e.message)); });
-    } else if (d.appRow || d.appVersion || d.appShow) {
+    } else if (d.appRow || d.appVersion || d.appShow || d.appRestart) {
       activateApps(d);
     } else if (d.action === 'boost') {
       H.post({ type: 'toggleBoost' });
