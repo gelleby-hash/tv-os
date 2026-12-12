@@ -897,6 +897,43 @@ internal static class PageScripts
           };
           // Where on the page (not on the screen) the arrows last put the focus, and when the last arrow came.
           let placed = null, last = -Infinity;
+
+          // A list of a menu's entries open on the page, outside a player: Plex's sort, type and filter lists, opened
+          // by OK on a button, in a Menu-menuPortal element under the body, with the focus left on the body. The
+          // arrows went to the top bar, and from an entry Down went to the sidebar link level with the next entry
+          // (owner, 2026-12-12). While one shows, a press with nothing focused starts on its chosen entry (marked as
+          // checked, selected or current, or by Plex's isSelected class, its only mark), else the first; in it the
+          // arrows move among its entries only, as in a player's list. Once it has gone, a press with nothing focused
+          // goes back to the button that opened it.
+          let listFrom = null;
+          const pageList = () => { const all = items(document).filter(i => menuItem(i.e) && onScreen(i.r)); return all.length ? all : null; };
+          const chosen = (e) => ['aria-checked', 'aria-selected', 'aria-current'].some(a => e.getAttribute(a) === 'true')
+            || /isSelected/.test(e.getAttribute('class') || '');
+          // The press handled by a list, or by going back to its button: true when it was.
+          const listKey = (cur, d, nothing) => {
+            const list = pageList();
+            if (list && list.some(i => i.e === cur)) {
+              const to = next(cur, d, null, list);
+              if (to) { to.focus({ preventScroll: true }); face(to).scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }); }
+              return true;
+            }
+            if (!nothing) { listFrom = null; return false; }
+            if (list) {
+              if (placed && placed.e.isConnected && !list.some(i => i.e === placed.e)) listFrom = placed.e;
+              const order = (i) => (chosen(i.e) ? -1e6 : 0) + i.r.top + i.r.left / 4;
+              const to = list.reduce((a, b) => (order(b) < order(a) ? b : a)).e;
+              to.focus({ preventScroll: true });
+              face(to).scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+              placed = { e: to, y: face(to).getBoundingClientRect().top + scrollY };
+              return true;
+            }
+            const back = listFrom;
+            listFrom = null;
+            if (!back || !back.isConnected || !usable(back) || !onScreen(face(back).getBoundingClientRect())) return false;
+            back.focus({ preventScroll: true });
+            placed = { e: back, y: face(back).getBoundingClientRect().top + scrollY };
+            return true;
+          };
           let at = null;
           window.addEventListener('mousemove', (ev) => {
             if (!ev.isTrusted) return;
@@ -1028,6 +1065,7 @@ internal static class PageScripts
               const now = performance.now(), quick = now - last < 400;
               last = now;
               const nothing = !cur || cur === document.body || cur === document.documentElement;
+              if (listKey(cur, d, nothing)) return;
               const c = nothing ? null : face(cur).getBoundingClientRect();
               const away = c && (c.top > innerHeight * 1.5 || c.bottom < -innerHeight / 2)
                 && !(placed && placed.e === cur && Math.abs(c.top + scrollY - placed.y) < innerHeight / 2);

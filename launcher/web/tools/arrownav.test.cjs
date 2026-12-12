@@ -2164,3 +2164,98 @@ test('plex: Escape with no list open, or a list that stays open, moves no pick',
   q.runTimers();
   assert.equal(pick(q), 'None', 'the list is still there, and so is the pick in it');
 });
+
+// Plex's library page with its sort list open (measured 2026-12-12 at the box's 1280 x 720, a Movies library): the
+// sidebar's links down the left, the header's All, Movies and By Release Date (buttons with aria-haspopup), the
+// posters, and the list OK on By Release Date opens, in a Menu-menuPortal element under the page's body: links with
+// role menuitem, 180 x 30, the chosen one marked only by a class (SelectedMenuItem-isSelected-...). Plex leaves the
+// focus on the body, so Down went to the top bar's Collapse; and from an entry, Down went to the sidebar's Game
+// Movies, which lies level with the next entry and is near enough its size to count as the same line (owner,
+// 2026-12-12: the drop-down menus cannot be reached with the arrows).
+function plexLibrary() {
+  const body = new El('body');
+  const doc = { body, documentElement: new El('html'), activeElement: body, fullscreenElement: null, querySelectorAll: (s) => body.querySelectorAll(s),
+    elementFromPoint: () => body };
+  doc.documentElement.add(body);
+  const collapse = new El('button', { 'aria-label': 'Collapse' }, [8, 12, 56, 40]);
+  const side = ['Home', 'Watchlist', 'Shared Movies', 'Shared TV Shows', 'Game Movies', 'Movies & Shows', 'Movies', 'Series']
+    .map((n, i) => new El('a', { href: '#!/side/' + i, 'aria-label': n }, [8, 64 + i * 50, i ? 226 : 260, 50]));
+  const library = new El('a', { href: '#!/library', 'aria-label': 'Movies library' }, [308, 69, 50, 41]);
+  const all = new El('button', { 'aria-haspopup': 'true', 'aria-label': 'All' }, [308, 114, 32, 50]);
+  const type = new El('button', { 'aria-haspopup': 'true', 'aria-label': 'Movies type' }, [355, 114, 62, 50]);
+  const sort = new El('button', { 'aria-haspopup': 'true', 'aria-label': 'By Release Date' }, [432, 114, 120, 50]);
+  const posters = ['Street Fighter', 'Spider-Man', 'The Odyssey', 'The Death of Robin Hood', 'Masters of the Universe']
+    .map((n, i) => new El('a', { href: '#!/details/' + i, 'aria-label': n }, [308 + i * 195, 180, 165, 247]));
+  const content = new El('div', {}, [268, 56, 1012, 664], { overflowX: 'hidden', overflowY: 'auto' }).add(library, all, type, sort, ...posters);
+  body.add(collapse, ...side, content);
+  const portal = new El('div', { class: 'Menu-menuPortal-EGqW0f' }, [433, 164, 180, 470], { position: 'absolute' });
+  const scroller = new El('div', { class: 'Menu-menuScroller-XtY7Ni' }, [433, 172, 180, 454], { overflowX: 'hidden', overflowY: 'auto' });
+  const entries = ['Title', 'Year', 'Release Date', 'Critic Rating', 'Audience Rating', 'Rating', 'Content Rating', 'Duration', 'Progress',
+    'Plays', 'Date Added', 'Date Viewed', 'Resolution', 'Bitrate', 'Randomly']
+    .map((n, i) => new El('a', { href: '#!/sort/' + i, 'data-testid': 'dropdownItem', role: 'menuitem', 'aria-label': n,
+      class: 'SelectedMenuItem-menuItemContainer-PNDPtO' + (n === 'Release Date' ? ' SelectedMenuItem-isSelected-eBXyQi' : '') + ' MenuItem-menuItem-C_KBbX' },
+    [433, 172 + i * 30, 180, 30]));
+  portal.add(scroller.add(...entries));
+  const p = run(doc, '/desktop/', { collapse, side, library, all, type, sort, posters, entries }, [1280, 720]);
+  // OK on the sort button: Plex opens the list and leaves the focus on the body.
+  p.openList = () => { body.add(portal); doc.activeElement = body; };
+  p.closeList = () => { portal.remove(); doc.activeElement = body; };
+  return p;
+}
+
+test('plex library: with a list open and nothing focused, a press starts on the list\'s chosen entry', () => {
+  const p = plexLibrary();
+  p.sort.focus();
+  p.openList();
+  const ev = press(p, 'ArrowDown');
+  assert.ok(ev.prevented && ev.stopped);
+  assert.equal(focused(p), 'Release Date', 'the chosen entry, not the top bar or the sidebar');
+});
+
+test('plex library: Up and Down in an open list move along its entries, not to the sidebar link level with one', () => {
+  const p = plexLibrary();
+  p.openList();
+  p.entries[2].focus();
+  press(p, 'ArrowDown');
+  assert.equal(focused(p), 'Critic Rating');
+  press(p, 'ArrowUp');
+  press(p, 'ArrowUp');
+  assert.equal(focused(p), 'Year');
+  press(p, 'ArrowUp');
+  press(p, 'ArrowUp');
+  assert.equal(focused(p), 'Title', 'Up from the first entry stays on it');
+  for (let i = 0; i < 20; i++) press(p, 'ArrowDown');
+  assert.equal(focused(p), 'Randomly', 'Down runs to the last entry and stays there');
+});
+
+test('plex library: Left and Right in an open list stay in it', () => {
+  const p = plexLibrary();
+  p.openList();
+  p.entries[2].focus();
+  assert.ok(press(p, 'ArrowLeft').prevented);
+  assert.equal(focused(p), 'Release Date');
+  press(p, 'ArrowRight');
+  assert.equal(focused(p), 'Release Date');
+});
+
+test('plex library: once the list has closed with nothing focused, a press goes back to the button that opened it', () => {
+  const p = plexLibrary();
+  p.library.focus();
+  press(p, 'ArrowDown');
+  press(p, 'ArrowRight');
+  press(p, 'ArrowRight');
+  assert.equal(focused(p), 'By Release Date');
+  p.openList();
+  press(p, 'ArrowDown');
+  assert.equal(focused(p), 'Release Date');
+  p.closeList();
+  press(p, 'ArrowDown');
+  assert.equal(focused(p), 'By Release Date');
+});
+
+test('plex library: with no list open, Down from the sort button goes to the posters, as before', () => {
+  const p = plexLibrary();
+  p.sort.focus();
+  press(p, 'ArrowDown');
+  assert.equal(focused(p), 'Street Fighter');
+});
