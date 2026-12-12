@@ -167,4 +167,21 @@ public sealed class AppLayoutTests
         using var after = JsonDocument.Parse(JsonSerializer.Serialize(layout.ChooseVersion("b", "y")!.ToPage(), options));
         Assert.Equal("by.png", after.RootElement.GetProperty("apps")[1].GetProperty("icon").GetString());
     }
+
+    [Fact]
+    public void ToPage_MarksProgramApps()
+    {
+        IReadOnlyList<AppDefinition> apps =
+        [
+            new("a", "App A", "a.png", [Entry("a", "App A", "default", "App A", "a.png")]),
+            new("p", "App P", "p.png", [Entry("p", "App P", "default", "App P", "p.png") with { Program = @"C:\p\p.exe" }]),
+        ];
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(AppLayout.Resolve(apps, null).ToPage(), options));
+        var page = doc.RootElement.GetProperty("apps");
+
+        Assert.False(page[0].GetProperty("program").GetBoolean());
+        Assert.True(page[1].GetProperty("program").GetBoolean());
+    }
 }

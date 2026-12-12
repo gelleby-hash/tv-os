@@ -91,6 +91,8 @@ public sealed class AppLayout
                 shown = c.Shown,
                 version = c.VersionId,
                 versions = app.Versions.Select(v => new { id = v.VersionId, name = v.VersionName }).ToList(),
+                // A program app (Plex HTPC) has no view to restart, so its row has no Restart button.
+                program = Chosen(c.Id).IsProgram,
             };
         }).ToList(),
         boostApps = BoostAppNames,

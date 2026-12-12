@@ -75,6 +75,14 @@ test('rowsHtml: every row has a Restart button after its switch', () => {
   }
 });
 
+test('rowsHtml: a program app (Plex HTPC) has no Restart button', () => {
+  const P = load();
+  const html = P.rowsHtml([one('youtube', 'YouTube'), Object.assign(one('plexhtpc', 'Plex HTPC'), { program: true })], null);
+  assert.ok(html.includes('data-app-show="plexhtpc"'), 'its switch stays');
+  assert.ok(!html.includes('data-app-restart="plexhtpc"'));
+  assert.ok(html.includes('data-app-restart="youtube"'));
+});
+
 test('rowsHtml: a restarting app\'s button reads Restarting…', () => {
   const P = load();
   const html = P.rowsHtml(apps(), null, ['disney']);

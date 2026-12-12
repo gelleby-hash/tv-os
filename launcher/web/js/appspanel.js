@@ -39,7 +39,8 @@
   }
 
   // One row per app: the row itself (pick it up to move it), the version choice where there is one, the show switch, and
-  // Restart (Restarting… for an app in `restarting`, a list of ids that may be missing).
+  // Restart (Restarting… for an app in `restarting`, a list of ids that may be missing). A program app (`program`, Plex
+  // HTPC) has no Restart: it has no view in the launcher to restart (owner, 2026-12-12).
   function rowsHtml(apps, carryingId, restarting) {
     return apps.map(function (a) {
       var id = esc(a.id), versions = a.versions || [];
@@ -53,8 +54,8 @@
         version +
         '<button class="pill-btn app-switch focusable' + (a.shown ? ' on' : '') + '" data-app-show="' + id + '" role="switch" aria-checked="' +
           (a.shown ? 'true' : 'false') + '" aria-label="' + label + '"><span>' + label + '</span><i class="sw-track"></i></button>' +
-        '<button class="pill-btn app-restart focusable" data-app-restart="' + id + '">' +
-          esc(tr((restarting || []).indexOf(a.id) >= 0 ? 'Restarting…' : 'Restart')) + '</button>' +
+        (a.program ? '' : '<button class="pill-btn app-restart focusable" data-app-restart="' + id + '">' +
+          esc(tr((restarting || []).indexOf(a.id) >= 0 ? 'Restarting…' : 'Restart')) + '</button>') +
         '</div>';
     }).join('');
   }
