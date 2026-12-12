@@ -1098,6 +1098,20 @@ public sealed class AppSwitcherTests
     }
 
     [Fact]
+    public async Task Restart_Hung_ReportsForced_AndLogsThatItDidNotAnswer()
+    {
+        var sw = RestartSwitcher();
+        await sw.OpenAsync("youtube");
+        await sw.GoHomeAsync();
+        Made("youtube").EndResult = new(ViewEndKind.Hung, TimeSpan.FromSeconds(2));
+
+        await sw.RestartAppAsync("youtube");
+
+        Assert.Equal(RestartState.Forced, _states[^1]);
+        Assert.Contains("restart youtube: browser did not answer, ended by force", _logs);
+    }
+
+    [Fact]
     public async Task Restart_Failed_ReportsFailed_AndLogs()
     {
         var sw = RestartSwitcher();

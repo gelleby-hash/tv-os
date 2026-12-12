@@ -182,6 +182,7 @@ public sealed class AppSwitcher(
                     $"browser exited after {end.Took.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s"),
                 ViewEndKind.Forced => (RestartState.Forced,
                     $"browser still running after {BrowserEnd.ForceAfter.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s, ended by force"),
+                ViewEndKind.Hung => (RestartState.Forced, "browser did not answer, ended by force"),
                 _ => (RestartState.Failed, $"failed: {end.Error}"),
             };
             log?.Invoke($"restart {appId}: {line}");

@@ -291,7 +291,8 @@ public sealed class WebAppView : IAppView
     public void Close() => _webView.Dispatcher.InvokeAsync(Drop);
 
     // The browser process ends by itself once its last view is gone; WebView2 says so on the environment. A browser that
-    // already ended (IsAlive false) has nothing to wait for. Called on the view's dispatcher, like the rest of the view.
+    // already ended (IsAlive false) has nothing to wait for. One that does not answer is ended before the view is removed
+    // (BrowserEnd.CloseAsync). Called on the view's dispatcher, like the rest of the view.
     public async Task<ViewEnd> EndAsync()
     {
         var environment = _environment;
@@ -315,13 +316,21 @@ public sealed class WebAppView : IAppView
         environment.BrowserProcessExited += OnExited;
         try
         {
-            await _webView.Dispatcher.InvokeAsync(Drop);
-            return await BrowserEnd.AwaitAsync(exited.Task, () => EndProcessAsync(pid), TimeProvider.System);
+            return await BrowserEnd.CloseAsync(BrowserAnswersAsync, () => _webView.Dispatcher.InvokeAsync(Drop).Task,
+                exited.Task, () => EndProcessAsync(pid), TimeProvider.System);
         }
         finally
         {
             environment.BrowserProcessExited -= OnExited;
         }
+    }
+
+    // Whether the browser's windows inside this view answer: found on the view's dispatcher, asked from a pool thread so
+    // the launcher never waits on them. Capped as a whole, since each thread gets BrowserWindows.AnswerWait.
+    private async Task<bool> BrowserAnswersAsync()
+    {
+        var windows = await _webView.Dispatcher.InvokeAsync(() => BrowserWindows.OfOtherProcesses(_webView.Handle));
+        return await Task.Run(() => windows.All(BrowserWindows.Answers)).WaitAsync(BrowserWindows.AnswerWait * 2);
     }
 
     // Ends the browser process and its helpers (renderers, GPU, video). Only a WebView2 browser is ended, in case the id
