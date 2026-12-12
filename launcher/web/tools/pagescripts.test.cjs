@@ -292,11 +292,11 @@ const playerScript = (name, label, named = null) => {
   return m[1].replace('__LAYER__', layer[1].replace('__PLAYER_LAYER__', JSON.stringify(named))).replace('__LABEL__', JSON.stringify(label));
 };
 
-function fakeLayerPage({ fixed = true, size = [1920, 1080], controls = [], layerClass = '', visibility = 'visible' } = {}) {
-  const el = (tag, style = {}, rect = [0, 0, 0, 0]) => ({ tagName: tag, style: Object.assign({ position: 'static' }, style), parentElement: null, events: [],
+function fakeLayerPage({ fixed = true, size = [1920, 1080], controls = [], layerClass = '', visibility = 'visible', zIndex = 'auto' } = {}) {
+  const el = (tag, style = {}, rect = [0, 0, 0, 0]) => ({ tagName: tag, style: Object.assign({ position: 'static', zIndex: 'auto' }, style), parentElement: null, events: [],
     getBoundingClientRect: () => ({ width: rect[2], height: rect[3] }), dispatchEvent(e) { this.events.push(e.type); return true; } });
   const body = el('BODY');
-  const layer = el('DIV', { position: fixed ? 'fixed' : 'static' });
+  const layer = el('DIV', { position: fixed ? 'fixed' : 'static', zIndex });
   layer.parentElement = body;
   const video = el('VIDEO', { visibility }, [0, 0, ...size]);
   video.parentElement = layer;
@@ -333,6 +333,13 @@ test('in player: a video that is not shown (visibility hidden) is no player, and
   const p = fakeLayerPage({ visibility: 'hidden', controls: ['Close Player'] });
   assert.equal(p.run(playerScript('PlayerButtonScript', 'Close Player')), false);
   assert.equal(p.timers.length, 0);
+});
+
+// Disney+'s home page plays its banner's trailer in a fixed layer filling the window at z-index -20, behind the page
+// (2026-12-12); a film plays in the same layer at z-index 61.
+test('in player: a fixed layer behind the page (negative z-index) is no player; at a positive z-index it is', () => {
+  assert.equal(fakeLayerPage({ zIndex: '-20' }).run(playerScript('InPlayerScript')), false);
+  assert.equal(fakeLayerPage({ zIndex: '61' }).run(playerScript('InPlayerScript')), true);
 });
 
 test('player button: brings the controls with a pointer move, then presses the button with that label', () => {

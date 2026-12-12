@@ -37,7 +37,8 @@ internal static class PageScripts
     // The player layer, as ArrowNav finds it: a video filling the screen inside a layer fixed over the page, a player
     // that keeps the page's address (Prime Video, 2026-11-14), or inside the layer the app's PlayerLayer names (Plex's
     // is not fixed, 2026-11-29). A video that is not shown is none (Disney+'s, left in the page after Back,
-    // 2026-12-02). Null when there is none.
+    // 2026-12-02), nor one in a fixed layer behind the page (Disney+'s home trailer at z-index -20, 2026-12-12).
+    // Null when there is none.
     private const string PlayerLayerScript = """
         const named = __PLAYER_LAYER__;
         const layer = (() => {
@@ -45,8 +46,11 @@ internal static class PageScripts
             const r = v.getBoundingClientRect();
             if (r.width < innerWidth * 0.9 || r.height < innerHeight * 0.9) continue;
             if (getComputedStyle(v).visibility === 'hidden') continue;
+            let fixed = null;
+            for (let p = v; p && !fixed; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') fixed = p;
+            if (fixed && parseInt(getComputedStyle(fixed).zIndex, 10) < 0) continue;
             if (named) { const n = v.closest(named); if (n) return n; }
-            for (let p = v; p; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return p;
+            if (fixed) return fixed;
           }
           return null;
         })();
@@ -633,15 +637,21 @@ internal static class PageScripts
           // Plex's is a layer that is not fixed, at the title page's address (2026-11-29). Minimised, its video is
           // small and it is no player. Nor is a video that is not shown: after Back from a film, Disney+'s new player
           // stays in every page, fixed, its video at the mini PC's full 1280 x 720 with visibility hidden, and every
-          // page counted as a player, so the arrows moved nothing (2026-12-02).
+          // page counted as a player, so the arrows moved nothing (2026-12-02). Nor is a layer behind the page (a
+          // negative z-index): Disney+'s home page plays its banner's trailer, without sound, in that same element at z-index
+          // -20, filling the mini PC's window under the page, so the arrows browsed nothing and Down in the profile
+          // menu picked the trailer's Unmute (2026-12-12); a film plays in it at z-index 61.
           const playerLayer = () => {
             const watch = /\/watch\//.test(location.pathname);
             for (const v of document.querySelectorAll('video')) {
               const r = v.getBoundingClientRect();
               if (r.width < innerWidth * 0.9 || r.height < innerHeight * 0.9) continue;
               if (getComputedStyle(v).visibility === 'hidden') continue;
+              let fixed = null;
+              for (let p = v; p && !fixed; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') fixed = p;
+              if (fixed && parseInt(getComputedStyle(fixed).zIndex, 10) < 0) continue;
               if (PLAYER_LAYER) { const named = v.closest(PLAYER_LAYER); if (named) return named; }
-              for (let p = v; p; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return p;
+              if (fixed) return fixed;
               if (watch) for (let p = v.parentElement; p; p = p.parentElement)
                 if (p.hasAttribute('tabindex') && p.getAttribute('tabindex') !== '-1') return p;
             }

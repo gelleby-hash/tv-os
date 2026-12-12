@@ -1951,6 +1951,60 @@ test('disney: without PlayerControls nothing outside the layer is picked, as bef
   assert.equal(picked(p.pause), false);
 });
 
+// Disney+'s home page (measured 2026-12-12 at the mini PC's 1280 x 720): the banner's trailer plays, muted, in the same
+// dwp-player-everywhere element as a film, fixed and 1265 x 712 under the 64 px top bar, so it filled the window and
+// the page counted as an open player. But the element is at z-index -20, behind the page, which is drawn over it, with
+// the trailer's Unmute (in disney-web-player-ui) the only player button. Down from the open profile menu's first
+// profile picked Unmute, and on the banner Right went into the player. In a film the same element is at z-index 61.
+function disneyHome({ zIndex = '-20', menu = false } = {}) {
+  const body = new El('body');
+  const doc = { body, documentElement: new El('html'), activeElement: body, fullscreenElement: null, querySelectorAll: (s) => body.querySelectorAll(s),
+    elementFromPoint: () => body };
+  doc.documentElement.add(body);
+  const nav = new El('nav', {}, [0, 0, 1265, 64], { position: 'fixed' });
+  const profile = new El('button', { 'aria-label': 'Profile' }, [17, 1, 76, 64]);
+  nav.add(profile);
+  const profiles = menu ? ['Profile 1', 'Profile 2', 'Profile 3', 'Profile 4'].map((n, i) => new El('button', { role: 'menuitem', tabindex: -1, 'aria-label': n }, [17, 66 + i * 52, 238, 52])) : [];
+  if (menu) nav.add(new El('ul', { role: 'menu' }, [17, 66, 238, 502]).add(...profiles));
+  const details = new El('a', { href: '/en-gb/browse/entity-cac75c8f', 'aria-label': 'Details' }, [58, 653, 105, 48]);
+  const watchlist = new El('button', { 'aria-label': 'Watchlist' }, [183, 653, 48, 48]);
+  const layer = new El('dwp-player-everywhere', {}, [0, 64, 1265, 712], { position: 'fixed', zIndex, pointerEvents: 'none' });
+  layer.add(new El('video', {}, [0, 64, 1265, 712]));
+  const ui = new El('disney-web-player-ui', {}, [0, 64, 1265, 712]);
+  const unmute = new El('div', { role: 'button', 'aria-label': 'Unmute', tabindex: 0 }, [1154, 137, 52, 52]);
+  const host = new El('vibe-full-bleed-controls-overlay', {}, [1154, 137, 52, 52]);
+  host.attachShadow().add(unmute.add(new El('button', { tabindex: -1 }, [1166, 149, 28, 28])));
+  ui.add(host);
+  body.add(nav, details, watchlist, new El('div', {}, [0, 64, 1265, 712]).add(layer), new El('div', {}, [0, 64, 1265, 712], { position: 'fixed' }).add(ui));
+  return run(doc, '/en-gb/home', { profile, profiles, details, watchlist, layer, unmute }, [1280, 720], null, { playerControls: DISNEY_UI });
+}
+
+test('disney: the home page\'s trailer, behind the page (a fixed layer at z-index -20), is no player: the arrows browse the page', () => {
+  const p = disneyHome();
+  p.details.focus();
+  const ev = press(p, 'ArrowRight');
+  assert.ok(kept(ev), 'the arrows take the key, as on any page');
+  assert.equal(deepFocused(p), 'Watchlist');
+  assert.equal(picked(p.unmute), false);
+  assert.equal(p.posted.length, 0, 'and the launcher is asked for no mouse move');
+});
+
+test('disney: with the trailer playing, Down in the open profile menu goes to the next profile, not the trailer\'s Unmute', () => {
+  const p = disneyHome({ menu: true });
+  p.profiles[0].focus();
+  assert.ok(kept(press(p, 'ArrowDown')));
+  assert.equal(deepFocused(p), 'Profile 2');
+  assert.equal(picked(p.unmute), false);
+});
+
+test('disney: the same layer over the page (z-index 61, a film) is still the player, where Down picks its buttons', () => {
+  const p = disneyHome({ zIndex: '61' });
+  p.details.focus();
+  assert.ok(kept(press(p, 'ArrowDown')));
+  assert.equal(deepFocused(p), 'Unmute');
+  assert.ok(picked(p.unmute));
+});
+
 // Plex's Playback Settings (measured 2026-12-02 at 1280 x 720; here on the fake page's 1920 x 1080): OK on the player's
 // Settings button opens a panel inside the player layer, well to the left of the button, and OK on its Subtitles row
 // opens the list of subtitles in a Menu-menuPortal element under the page's body, outside the layer, as buttons with
