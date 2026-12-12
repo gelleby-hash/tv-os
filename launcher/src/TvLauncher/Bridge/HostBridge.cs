@@ -110,6 +110,10 @@ public sealed class HostBridge(AppSwitcher switcher, IPowerActions power, Timing
                     timing.Mark("appsVersion " + id);
                     AppVersionRequested?.Invoke(id, version);
                     break;
+                case "appsRestart" when id is not null:
+                    timing.Mark("appsRestart " + id);
+                    await switcher.RestartAppAsync(id);
+                    break;
                 case "homeShown":
                     timing.Mark("homeShown");
                     break;

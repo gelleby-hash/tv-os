@@ -157,6 +157,7 @@ public partial class MainWindow : Window
             _bridge.AppMoveRequested += (id, to) => OnAppsRequest(id, _layout.Move(id, to), closeView: false);
             _bridge.AppShowRequested += (id, on) => OnAppsRequest(id, _layout.Show(id, on), closeView: !on);
             _bridge.AppVersionRequested += OnAppVersionRequested;
+            _switcher.RestartChanged += (id, state) => Dispatcher.InvokeAsync(() => PostRestart(id, state));
             _park = _config.ParkPointer ? new PointerPark(this, PointerLog) : null;
             if (_park is not null && _config.AirMouseDevice is { } airMouse)
             {
@@ -859,6 +860,10 @@ public partial class MainWindow : Window
         Post(new { type = "apps", apps = page.GetProperty("apps"), boostApps = page.GetProperty("boostApps") });
     }
 
+    // How an app's restart from the Apps panel stands; raised by the switcher, perhaps on a thread-pool thread.
+    private void PostRestart(string id, RestartState state) =>
+        Post(new { type = "appRestart", id, state = state.ToString().ToLowerInvariant() });
+
     // A version already chosen changes nothing, so its view is left open.
     private void OnAppVersionRequested(string id, string version)
     {
@@ -869,14 +874,20 @@ public partial class MainWindow : Window
     // One request from the Apps screen: next is the layout it asks for, or null when it was refused (the last shown app
     // cannot be hidden) or the id or version is unknown. A hidden app or one switched to another version loses its view
     // (paused first, as when leaving) and the new version's view is made the next time the tile is opened. The page is
-    // always told the truth afterwards, so a refused request redraws it as it was.
+    // always told the truth afterwards, so a refused request redraws it as it was. Hiding an app or changing its version
+    // while it restarts is refused, as a pick is: its view is already closed and its browser not yet ended.
     private async void OnAppsRequest(string id, AppLayout? next, bool closeView)
     {
         try
         {
             try
             {
-                if (next is not null)
+                if (closeView && _switcher!.IsRestarting(id))
+                {
+                    Log($"restart {id}: refused, still restarting");
+                    PostRestart(id, RestartState.Busy);
+                }
+                else if (next is not null)
                 {
                     _layout = next;
                     SaveState(_state with { Apps = next.Choices });

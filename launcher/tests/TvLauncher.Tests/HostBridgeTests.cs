@@ -292,6 +292,31 @@ public sealed class HostBridgeTests : IDisposable
         Assert.Equal([("channel4", "web")], versions);
     }
 
+    [Fact]
+    public async Task AppsRestart_RestartsThatApp()
+    {
+        await _bridge.HandleAsync("""{"type":"launch","id":"youtube"}""");
+
+        await _bridge.HandleAsync("""{"type":"appsRestart","id":"youtube"}""");
+
+        Assert.Contains("youtube.end", _viewCalls);
+        Assert.Null(_switcher.CurrentAppId);
+        Assert.Contains(LogLines(), l => l.Split('\t') is [_, "appsRestart youtube", ..]);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"appsRestart"}""")]
+    [InlineData("""{"type":"appsRestart","id":7}""")]
+    public async Task AppsRestart_WithoutId_IsIgnored(string json)
+    {
+        await _bridge.HandleAsync("""{"type":"launch","id":"youtube"}""");
+
+        await _bridge.HandleAsync(json);
+
+        Assert.DoesNotContain("youtube.end", _viewCalls);
+        Assert.Equal("youtube", _switcher.CurrentAppId);
+    }
+
     [Theory]
     [InlineData("""{"type":"appsVersion","id":"channel4"}""")]
     [InlineData("""{"type":"appsVersion","version":"web"}""")]
