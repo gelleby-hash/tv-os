@@ -120,6 +120,18 @@ internal sealed class FakeAppView(string id, List<string> calls) : IAppView
 
     public void Close() => calls.Add($"{id}.close");
 
+    /// <summary>What ending the view gives (default: the browser exited at once).</summary>
+    public ViewEnd EndResult { get; set; } = new(ViewEndKind.Exited, TimeSpan.Zero);
+
+    /// <summary>When set, ending the view waits for this, as a browser that takes its time to exit does.</summary>
+    public TaskCompletionSource<ViewEnd>? EndHangs { get; set; }
+
+    public Task<ViewEnd> EndAsync()
+    {
+        calls.Add($"{id}.end");
+        return EndHangs?.Task ?? Task.FromResult(EndResult);
+    }
+
     public void Hide()
     {
         calls.Add($"{id}.hide");

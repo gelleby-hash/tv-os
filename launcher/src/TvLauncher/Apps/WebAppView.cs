@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -39,6 +40,8 @@ public sealed class WebAppView : IAppView
     private readonly TextBlock _failure;
     private readonly SemaphoreSlim _boostGate = new(1, 1);
     private CoreWebView2? _core;
+    // Kept for its BrowserProcessExited, which EndAsync waits for.
+    private CoreWebView2Environment? _environment;
     private string? _boostScriptId;
     private bool _dropped;
     // Counts navigations started and pages loaded, so a failure that waits can tell nothing new happened.
@@ -125,6 +128,7 @@ public sealed class WebAppView : IAppView
     {
         var options = new CoreWebView2EnvironmentOptions(BrowserArguments(_entry.BrowserArgs, dev, devPort));
         var environment = await CoreWebView2Environment.CreateAsync(null, UserDataFolder(_entry.ProfileId), options);
+        _environment = environment;
         await _webView.EnsureCoreWebView2Async(environment);
         var core = _webView.CoreWebView2;
         _core = core;
@@ -285,6 +289,70 @@ public sealed class WebAppView : IAppView
     // Run on the view's dispatcher, as after a browser process failure: the caller may be in the middle of
     // a switch. Safe to call twice (and after the process failure), since Drop does nothing the second time.
     public void Close() => _webView.Dispatcher.InvokeAsync(Drop);
+
+    // The browser process ends by itself once its last view is gone; WebView2 says so on the environment. A browser that
+    // already ended (IsAlive false) has nothing to wait for. Called on the view's dispatcher, like the rest of the view.
+    public async Task<ViewEnd> EndAsync()
+    {
+        var environment = _environment;
+        if (!IsAlive || _core is not { } core || environment is null)
+        {
+            await _webView.Dispatcher.InvokeAsync(Drop);
+            return new ViewEnd(ViewEndKind.Exited, TimeSpan.Zero);
+        }
+        int pid;
+        try
+        {
+            pid = (int)core.BrowserProcessId;
+        }
+        catch (Exception ex)
+        {
+            await _webView.Dispatcher.InvokeAsync(Drop);
+            return new ViewEnd(ViewEndKind.Failed, TimeSpan.Zero, ex.Message);
+        }
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnExited(object? sender, CoreWebView2BrowserProcessExitedEventArgs e) => exited.TrySetResult();
+        environment.BrowserProcessExited += OnExited;
+        try
+        {
+            await _webView.Dispatcher.InvokeAsync(Drop);
+            return await BrowserEnd.AwaitAsync(exited.Task, () => EndProcessAsync(pid), TimeProvider.System);
+        }
+        finally
+        {
+            environment.BrowserProcessExited -= OnExited;
+        }
+    }
+
+    // Ends the browser process and its helpers (renderers, GPU, video). Only a WebView2 browser is ended, in case the id
+    // went to another program; one already gone counts as ended.
+    private static async Task EndProcessAsync(int pid)
+    {
+        Process process;
+        try
+        {
+            process = Process.GetProcessById(pid);
+        }
+        catch (ArgumentException)
+        {
+            return;
+        }
+        using (process)
+        {
+            if (!string.Equals(process.ProcessName, "msedgewebview2", StringComparison.OrdinalIgnoreCase))
+                return;
+            process.Kill(entireProcessTree: true);
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try
+            {
+                await process.WaitForExitAsync(limit.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new TimeoutException("the browser did not end");
+            }
+        }
+    }
 
     // The script for pages loaded from now on carries the new gain, and the page already loaded changes at once.
     // One change at a time, so a quick second toggle cannot leave two boost scripts behind.

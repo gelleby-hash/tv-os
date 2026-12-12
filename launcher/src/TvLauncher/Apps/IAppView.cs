@@ -62,6 +62,12 @@ public interface IAppView
 
     /// <summary>Takes the view out of the window for good, so the next pick of the app makes a new one.</summary>
     void Close();
+
+    /// <summary>
+    /// Takes the view out for good, as <see cref="Close"/>, and completes once its browser process has gone: by itself,
+    /// or ended by force after <see cref="BrowserEnd.ForceAfter"/> (the Apps panel's Restart). Never throws.
+    /// </summary>
+    Task<ViewEnd> EndAsync();
     Task SetBoostGainAsync(double gain);
 
     /// <summary>The page asked to close (for example YouTube's "Exit YouTube?" answered yes).</summary>
