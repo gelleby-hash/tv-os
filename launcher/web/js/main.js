@@ -711,8 +711,12 @@
     }
     var a = focused.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
     var best = null, bestScore = Infinity;
+    // In the Apps panel Left and Right stay on the row: a row without a version choice or Restart (Plex HTPC) must not
+    // send the focus onto another app's button, where OK would restart that app (review, 2026-12-12).
+    var row = (dir === 'left' || dir === 'right') && focused.closest ? focused.closest('.app-row') : null;
     focusables().forEach(function (el) {
       if (el === focused) return;
+      if (row && !row.contains(el)) return;
       var b = el.getBoundingClientRect(), bx = b.left + b.width / 2, by = b.top + b.height / 2, primary, cross;
       if (el.classList.contains('tile')) {
         var viewport = $('grid').parentNode.getBoundingClientRect();

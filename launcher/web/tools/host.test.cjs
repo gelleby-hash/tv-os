@@ -609,6 +609,16 @@ test('the focus stays on the Restart button through the redraws', async () => {
   assert.equal(page.focused().dataset.appRestart, 'youtube');
 });
 
+test("Left and Right stay on their row in the Apps panel: Right on a program app's switch goes nowhere", async () => {
+  const page = await openApps([Object.assign(appOf('plexhtpc', 'Plex HTPC'), { program: true }), appOf('youtube', 'YouTube')]);
+  page.pressKey(RIGHT);
+  assert.equal(page.focused().dataset.appShow, 'plexhtpc');
+  page.pressKey(RIGHT);
+  assert.equal(page.focused().dataset.appShow, 'plexhtpc', 'not on the next row\'s Restart');
+  page.pressKey(LEFT);
+  assert.equal(page.focused().dataset.appRow, 'plexhtpc');
+});
+
 test('OK on a row picks it up, Down moves it one place, OK drops it', async () => {
   const page = await openApps(layout());
   appRow(page, 'youtube').click();
