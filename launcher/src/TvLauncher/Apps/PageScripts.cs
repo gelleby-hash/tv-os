@@ -233,10 +233,17 @@ internal static class PageScripts
                       const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null;
                       if (q) { shown = num(q.totalVideoFrames, 1); dropped = num(q.droppedVideoFrames, 1); }
                     } catch (err) { }
+                    // The first 8 buffered ranges: a hole ahead of the clock is a piece the player lost, not one it waits for.
+                    let buffered;
+                    try {
+                      const b = v.buffered;
+                      buffered = [];
+                      for (let i = 0; i < Math.min(b.length, 8); i++) buffered.push([num(b.start(i), 10), num(b.end(i), 10)]);
+                    } catch (err) { buffered = undefined; }
                     post('videoTick', {
                       index: idOf(v), time: num(v.currentTime, 10), paused: !!v.paused, ready: num(v.readyState, 1),
                       w: num(v.videoWidth, 1), h: num(v.videoHeight, 1), shown: shown, dropped: dropped,
-                      rate: num(v.playbackRate, 100), focus: !!document.hasFocus()
+                      rate: num(v.playbackRate, 100), focus: !!document.hasFocus(), buffered: buffered
                     });
                   } catch (err) { }
                 });

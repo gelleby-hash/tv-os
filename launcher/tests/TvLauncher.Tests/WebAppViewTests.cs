@@ -215,6 +215,27 @@ public sealed class WebAppViewTests
     }
 
     [Fact]
+    public void A_tick_carries_the_buffered_ranges_before_the_sound_level()
+    {
+        const string fields = ",\"index\":0,\"time\":1074.4,\"paused\":false,\"ready\":4,\"w\":3840,\"h\":2160,\"shown\":300,\"dropped\":2,\"rate\":1,\"focus\":true";
+        var lines = new List<string>();
+        var report = new PageReport(ViewVerbose.Create(lines.Add, pages: false, messages: false, video: true), sound: () => "0.25");
+
+        report.Handle(Msg("videoTick", fields + ",\"buffered\":[[1000.2,1075.2],[1085.6,1150.3]]"));
+        report.Handle(Msg("videoTick", fields + ",\"buffered\":[]"));
+        report.Handle(Msg("videoTick", fields + ",\"buffered\":[[1,2],\"x\",[3],[4,\"5\"],[6,7]]"));
+        report.Handle(Msg("videoTick", fields + ",\"buffered\":\"nope\""));
+
+        const string head = "video tick #0 at 1074.4 s, paused false, ready 4, 3840x2160, shown 300, dropped 2, rate 1, focus true";
+        Assert.Equal([
+            head + ", buffered 1000.2-1075.2 1085.6-1150.3, sound 0.25",
+            head + ", buffered none, sound 0.25",
+            head + ", buffered 1-2 6-7, sound 0.25",
+            head + ", sound 0.25"
+        ], lines);
+    }
+
+    [Fact]
     public void A_report_that_cannot_be_read_never_throws_and_other_messages_are_not_taken()
     {
         var report = new PageReport(null);

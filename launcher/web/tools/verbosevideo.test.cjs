@@ -114,6 +114,41 @@ test('reports_dropped_frames_from_getVideoPlaybackQuality', () => {
   assert.equal(g.posted[0].tvVerbose.dropped, null);
 });
 
+// Plex's player on the box skipped whole pieces of a film that the server had sent and the box had downloaded
+// (2026-12-12); the buffered ranges in each tick show whether a piece never got into the buffer or left it later.
+const timeRanges = (pairs) => ({ length: pairs.length, start: (i) => pairs[i][0], end: (i) => pairs[i][1] });
+
+test('a tick carries the video buffered ranges, rounded, at most 8', () => {
+  const f = fakePage();
+  f.run();
+  const v = fakeVideo({ buffered: timeRanges([[1000.234, 1075.199], [1085.626, 1150.31]]) });
+  f.fire('playing', v);
+  f.posted.length = 0;
+  f.live()[0].fn();
+  assert.deepEqual(f.posted[0].tvVerbose.buffered, [[1000.2, 1075.2], [1085.6, 1150.3]]);
+  v.buffered = timeRanges(Array.from({ length: 10 }, (_, i) => [i * 10, i * 10 + 5]));
+  f.posted.length = 0;
+  f.live()[0].fn();
+  assert.equal(f.posted[0].tvVerbose.buffered.length, 8, 'only the first 8 ranges');
+  assert.deepEqual(f.posted[0].tvVerbose.buffered[7], [70, 75]);
+  v.buffered = timeRanges([]);
+  f.posted.length = 0;
+  f.live()[0].fn();
+  assert.deepEqual(f.posted[0].tvVerbose.buffered, [], 'nothing buffered is an empty list');
+});
+
+test('a tick leaves buffered out when the video cannot say', () => {
+  const f = fakePage();
+  f.run();
+  const v = fakeVideo();
+  Object.defineProperty(v, 'buffered', { get() { throw new Error('no'); } });
+  f.fire('playing', v);
+  f.posted.length = 0;
+  f.live()[0].fn();
+  assert.equal(f.posted.length, 1, 'the tick is still sent');
+  assert.ok(!('buffered' in f.posted[0].tvVerbose));
+});
+
 test('reports_drm_key_system_and_robustness_only', () => {
   const f = fakePage();
   f.run();

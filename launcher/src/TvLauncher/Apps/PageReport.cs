@@ -121,6 +121,8 @@ internal sealed class PageReport
         var paused = Flag(m, "paused");
         var text = $"tick #{Num(m, "index")} at {Num(m, "time")} s, paused {paused}, ready {Num(m, "ready")}, " +
                    $"{Num(m, "w")}x{Num(m, "h")}, shown {Num(m, "shown")}, dropped {Num(m, "dropped")}, rate {Num(m, "rate")}, focus {Flag(m, "focus")}";
+        if (Ranges(m) is { } buffered)
+            text += ", buffered " + buffered;
         // A video that says it plays while its clock stands still and the sound level stays at 0 points at Windows'
         // sound output rather than the page.
         if (_sound is not null && _verbose is { WantsVideo: true })
@@ -162,6 +164,26 @@ internal sealed class PageReport
         m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d)
             ? d.ToString("0.###", CultureInfo.InvariantCulture)
             : "-";
+
+    // The video's buffered ranges as "start-end start-end", "none" for an empty list, null when absent or not a list.
+    // Only pairs of two numbers are kept, at most 8.
+    private static string? Ranges(JsonElement m)
+    {
+        if (!m.TryGetProperty("buffered", out var b) || b.ValueKind != JsonValueKind.Array)
+            return null;
+        var ranges = new List<string>();
+        foreach (var r in b.EnumerateArray())
+        {
+            if (ranges.Count == 8)
+                break;
+            if (r.ValueKind != JsonValueKind.Array || r.GetArrayLength() != 2
+                || r[0].ValueKind != JsonValueKind.Number || r[1].ValueKind != JsonValueKind.Number)
+                continue;
+            ranges.Add(r[0].GetDouble().ToString("0.###", CultureInfo.InvariantCulture) + "-"
+                       + r[1].GetDouble().ToString("0.###", CultureInfo.InvariantCulture));
+        }
+        return ranges.Count == 0 ? (b.GetArrayLength() == 0 ? "none" : null) : string.Join(' ', ranges);
+    }
 
     private static string Flag(JsonElement m, string name) =>
         m.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)
