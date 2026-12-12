@@ -1,6 +1,10 @@
+using System.Globalization;
 using TvLauncher.Config;
 
 namespace TvLauncher.Apps;
+
+/// <summary>Where a restart of one app stands (<see cref="AppSwitcher.RestartAppAsync"/>).</summary>
+public enum RestartState { Restarting, Restarted, Forced, Failed, NotRunning, Busy }
 
 /// <summary>
 /// Decides which app view is in front when the viewer picks a tile or presses Home. Each app is a view in the
@@ -39,6 +43,20 @@ public sealed class AppSwitcher(
     // Each pick and Home takes the next number before waiting its turn: the latest request wins, so a pick overtaken
     // while it waited does nothing (a second OK on a program app, then Home, during the wait for its window).
     private long _requests;
+    // Apps whose view was closed by a restart and whose browser has not ended yet; locked, since the wait runs
+    // without the gate and its end may come on a thread-pool thread.
+    private readonly HashSet<string> _restarting = new();
+
+    /// <summary>Raised as a restart goes (the app's id and its state), and with <see cref="RestartState.Busy"/> when a
+    /// restart or a pick is refused because the app is still restarting. May be raised on a thread-pool thread.</summary>
+    public event Action<string, RestartState>? RestartChanged;
+
+    /// <summary>Whether the app's restart is waiting for its browser to end.</summary>
+    public bool IsRestarting(string appId)
+    {
+        lock (_restarting)
+            return _restarting.Contains(appId);
+    }
 
     /// <summary>The app currently in front, or null on the home screen (or the desktop and VLC, which are not apps).</summary>
     public string? CurrentAppId { get; private set; }
@@ -62,6 +80,11 @@ public sealed class AppSwitcher(
             }
             if (CurrentAppId == appId)
                 return;
+            if (IsRestarting(appId))
+            {
+                RefuseRestarting(appId);
+                return;
+            }
             await LeaveAsync();
             // A program app (Plex HTPC) has no view: the launcher steps aside for it, so no app is in front here.
             if (entry.IsProgram && openProgram is not null)
@@ -102,6 +125,85 @@ public sealed class AppSwitcher(
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Restarts one app from the Apps panel (2026-12-12): its view is closed, an app in front going home first, and
+    /// the app's browser is waited for, ended by force after <see cref="BrowserEnd.ForceAfter"/>, so the next pick
+    /// starts it afresh in the same profile. The wait holds no turn: Home and other apps work meanwhile, while a pick
+    /// or a second restart of this app is refused as <see cref="RestartState.Busy"/>. Never throws.
+    /// </summary>
+    public async Task RestartAppAsync(string appId)
+    {
+        IAppView? view;
+        try
+        {
+            await _gate.WaitAsync();
+            try
+            {
+                if (IsRestarting(appId))
+                {
+                    RefuseRestarting(appId);
+                    return;
+                }
+                if (!_views.TryGetValue(appId, out view))
+                {
+                    RestartChanged?.Invoke(appId, RestartState.NotRunning);
+                    return;
+                }
+                if (CurrentAppId == appId)
+                    await LeaveAndShowHomeAsync();
+                _views.Remove(appId);
+                _entries.Remove(appId);
+                lock (_restarting)
+                    _restarting.Add(appId);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"restart {appId}: failed: {ex.Message}");
+            RestartChanged?.Invoke(appId, RestartState.Failed);
+            return;
+        }
+
+        RestartState state;
+        try
+        {
+            RestartChanged?.Invoke(appId, RestartState.Restarting);
+            log?.Invoke($"restart {appId}: closed");
+            var end = await view.EndAsync();
+            (state, var line) = end.Kind switch
+            {
+                ViewEndKind.Exited => (RestartState.Restarted,
+                    $"browser exited after {end.Took.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s"),
+                ViewEndKind.Forced => (RestartState.Forced,
+                    $"browser still running after {BrowserEnd.ForceAfter.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s, ended by force"),
+                _ => (RestartState.Failed, $"failed: {end.Error}"),
+            };
+            log?.Invoke($"restart {appId}: {line}");
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"restart {appId}: failed: {ex.Message}");
+            state = RestartState.Failed;
+        }
+        finally
+        {
+            lock (_restarting)
+                _restarting.Remove(appId);
+        }
+        RestartChanged?.Invoke(appId, state);
+    }
+
+    // A pick or a second restart of an app still restarting.
+    private void RefuseRestarting(string appId)
+    {
+        log?.Invoke($"restart {appId}: refused, still restarting");
+        RestartChanged?.Invoke(appId, RestartState.Busy);
     }
 
     /// <summary>Always goes home, after any request already under way; a pick still waiting its turn is dropped.</summary>

@@ -1053,4 +1053,183 @@ public sealed class AppSwitcherTests
         await Assert.ThrowsAsync<ArgumentException>(() => sw.OpenAsync("nope"));
         Assert.Empty(_calls);
     }
+
+    // Restart (2026-12-12): each state the switcher raises, in order.
+    private readonly List<RestartState> _states = new();
+
+    private AppSwitcher RestartSwitcher()
+    {
+        var sw = Switcher();
+        sw.RestartChanged += (_, state) => _states.Add(state);
+        return sw;
+    }
+
+    private FakeAppView Made(string id, int index = 0) => _made[id][index];
+
+    [Fact]
+    public async Task Restart_ClosesTheView_WaitsForItsEnd_ThenReportsRestarted()
+    {
+        var sw = RestartSwitcher();
+        await sw.OpenAsync("youtube");
+        await sw.GoHomeAsync();
+
+        await sw.RestartAppAsync("youtube");
+
+        Assert.Equal([RestartState.Restarting, RestartState.Restarted], _states);
+        Assert.Contains("youtube.end", _calls);
+        Assert.Contains("restart youtube: closed", _logs);
+        Assert.Contains("restart youtube: browser exited after 0.0 s", _logs);
+        await sw.OpenAsync("youtube");
+        Assert.Equal(2, _made["youtube"].Count);
+    }
+
+    [Fact]
+    public async Task Restart_Forced_ReportsForced_AndLogs()
+    {
+        var sw = RestartSwitcher();
+        await sw.OpenAsync("youtube");
+        await sw.GoHomeAsync();
+        Made("youtube").EndResult = new(ViewEndKind.Forced, TimeSpan.FromSeconds(60));
+
+        await sw.RestartAppAsync("youtube");
+
+        Assert.Equal(RestartState.Forced, _states[^1]);
+        Assert.Contains("restart youtube: browser still running after 60 s, ended by force", _logs);
+    }
+
+    [Fact]
+    public async Task Restart_Failed_ReportsFailed_AndLogs()
+    {
+        var sw = RestartSwitcher();
+        await sw.OpenAsync("youtube");
+        await sw.GoHomeAsync();
+        Made("youtube").EndResult = new(ViewEndKind.Failed, TimeSpan.FromSeconds(60), "denied");
+
+        await sw.RestartAppAsync("youtube");
+
+        Assert.Equal(RestartState.Failed, _states[^1]);
+        Assert.Contains("restart youtube: failed: denied", _logs);
+    }
+
+    [Fact]
+    public async Task Restart_NoView_IsNotRunning()
+    {
+        var sw = RestartSwitcher();
+
+        await sw.RestartAppAsync("youtube");
+
+        Assert.Equal([RestartState.NotRunning], _states);
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
+    public async Task Restart_Twice_TheSecondIsBusy()
+    {
+        var sw = RestartSwitcher();
+        await sw.OpenAsync("youtube");
+        await sw.GoHomeAsync();
+        var end = new TaskCompletionSource<ViewEnd>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Made("youtube").EndHangs = end;
+
+        var first = sw.RestartAppAsync("youtube");
+        await sw.RestartAppAsync("youtube");
+
+        Assert.Equal([RestartState.Restarting, RestartState.Busy], _states);
+        Assert.Single(_calls, c => c == "youtube.end");
+        Assert.Contains("restart youtube: refused, still restarting", _logs);
+        end.SetResult(new(ViewEndKind.Exited, TimeSpan.Zero));
+        await first;
+    }
+
+    [Fact]
+    public async Task Open_WhileRestarting_IsRefusedAsBusy()
+    {
+        var sw = RestartSwitcher();
+        await sw.OpenAsync("youtube");
+        await sw.GoHomeAsync();
+        var end = new TaskCompletionSource<ViewEnd>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Made("youtube").EndHangs = end;
+        var restart = sw.RestartAppAsync("youtube");
+        _calls.Clear();
+
+        await sw.OpenAsync("youtube");
+
+        Assert.Single(_made["youtube"]);
+        Assert.DoesNotContain("hideHome", _calls);
+        Assert.Equal(RestartState.Busy, _states[^1]);
+        Assert.Null(sw.CurrentAppId);
+
+        end.SetResult(new(ViewEndKind.Exited, TimeSpan.Zero));
+        await restart;
+        await sw.OpenAsync("youtube");
+        Assert.Equal(2, _made["youtube"].Count);
+        Assert.Equal("youtube", sw.CurrentAppId);
+    }
+
+    [Fact]
+    public async Task HomeAndOtherApps_WorkDuringTheWait()
+    {
+        var sw = RestartSwitcher();
+        await sw.OpenAsync("youtube");
+        await sw.GoHomeAsync();
+        var end = new TaskCompletionSource<ViewEnd>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Made("youtube").EndHangs = end;
+        var restart = sw.RestartAppAsync("youtube");
+
+        await sw.OpenAsync("disney").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("disney", sw.CurrentAppId);
+        await sw.GoHomeAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(sw.CurrentAppId);
+        Assert.False(restart.IsCompleted);
+
+        end.SetResult(new(ViewEndKind.Exited, TimeSpan.Zero));
+        await restart;
+    }
+
+    [Fact]
+    public async Task Restart_DeadView_IsRestartedAtOnce()
+    {
+        var sw = RestartSwitcher();
+        await sw.OpenAsync("youtube");
+        await sw.GoHomeAsync();
+        Made("youtube").IsAlive = false;
+
+        await sw.RestartAppAsync("youtube");
+
+        Assert.Equal([RestartState.Restarting, RestartState.Restarted], _states);
+        Assert.Contains("youtube.end", _calls);
+    }
+
+    [Fact]
+    public async Task Restart_InFront_GoesHomeFirst()
+    {
+        var sw = RestartSwitcher();
+        await sw.OpenAsync("youtube");
+        _calls.Clear();
+
+        await sw.RestartAppAsync("youtube");
+
+        Assert.Null(sw.CurrentAppId);
+        var home = _calls.IndexOf("showHome");
+        Assert.True(home >= 0 && home < _calls.IndexOf("youtube.end"), string.Join(", ", _calls));
+    }
+
+    [Fact]
+    public async Task IsRestarting_TrueOnlyDuringTheWait()
+    {
+        var sw = RestartSwitcher();
+        await sw.OpenAsync("youtube");
+        await sw.GoHomeAsync();
+        var end = new TaskCompletionSource<ViewEnd>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Made("youtube").EndHangs = end;
+        Assert.False(sw.IsRestarting("youtube"));
+
+        var restart = sw.RestartAppAsync("youtube");
+        Assert.True(sw.IsRestarting("youtube"));
+        Assert.False(sw.IsRestarting("disney"));
+
+        end.SetResult(new(ViewEndKind.Exited, TimeSpan.Zero));
+        await restart;
+        Assert.False(sw.IsRestarting("youtube"));
+    }
 }
