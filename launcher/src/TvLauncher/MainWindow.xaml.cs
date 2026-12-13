@@ -125,6 +125,8 @@ public partial class MainWindow : Window
                 StartVerboseTrace();
                 StartVerboseScreen();
                 WatchTheFront();
+                // Off the UI thread: Media Foundation's list of decoders is read from the registry.
+                _ = Task.Run(() => Log(DolbyDecoder.LogLine(DolbyDecoder.Count)));
                 KeepAskingForFront();
                 KeepTheFront();
                 await StartAsync();
